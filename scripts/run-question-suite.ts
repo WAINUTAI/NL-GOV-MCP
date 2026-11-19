@@ -14,7 +14,7 @@
  * DATA SOURCE:
  *   Cases are loaded from scripts/test-queries.json (data-driven). Previously that
  *   file was an unused 4-line stub; it is now the single source of truth for the
- *   suite. Each entry: { id, description, tool, args?, minRecords?, saveContext?,
+ *   suite. Each entry: { id, description, tool, args?, minRecords?, summaryIncludes?, saveContext?,
  *   requireEnv?, allowErrors?, skipErrors?, skipMessageIncludes?, liveProfile? }.
  *
  * PROFILES (CLI flag --profile <full|live>, default full):
@@ -62,6 +62,8 @@ interface CaseDef {
   tool: string;
   args?: ArgMap;
   minRecords?: number;
+  /** Parts the summary must hold, e.g. the area of an election result. */
+  summaryIncludes?: string[];
   allowErrors?: string[];
   skipErrors?: string[];
   skipMessageIncludes?: string[];
@@ -250,7 +252,9 @@ async function main() {
           } else {
             const records = Array.isArray(payload.records) ? payload.records.length : 0;
             const minRecords = testCase.minRecords ?? 0;
-            const passed = records >= minRecords;
+            const summaryText = String(payload.summary ?? "");
+            const missing = (testCase.summaryIncludes ?? []).filter((part) => !summaryText.includes(part));
+            const passed = records >= minRecords && !missing.length;
 
             if (passed && testCase.saveContext) {
               for (const [ctxKey, pathExpr] of Object.entries(testCase.saveContext)) {
@@ -268,13 +272,15 @@ async function main() {
               status: passed ? "PASS" : "FAIL",
               elapsedMs: out.elapsedMs,
               records,
-              summary: String(payload.summary ?? ""),
+              summary: summaryText,
               ...(passed
                 ? {}
-                : {
-                    error: "record_count",
-                    message: `Expected >= ${minRecords} records, got ${records}`,
-                  }),
+                : missing.length
+                  ? { error: "summary", message: `Summary lacks ${missing.map((m) => `'${m}'`).join(", ")}` }
+                  : {
+                      error: "record_count",
+                      message: `Expected >= ${minRecords} records, got ${records}`,
+                    }),
             };
           }
         }

@@ -7,6 +7,7 @@ import { parseTkQuery } from "../sources/tweede-kamer.js";
 import { normalizeCelex } from "../sources/eu-cellar.js";
 import type { DocumentType as DsoDocumentType, DsoSearchArgs } from "../sources/dso-omgevingsdocumenten.js";
 import { extractKeywords, metaNounBinding } from "../utils/query-rewriter.js";
+import { searchDnbCatalog } from "../sources/dnb-statistics.js";
 
 /**
  * Lowercase words that bind the parts of a Dutch place name together:
@@ -102,14 +103,64 @@ export function extractLuchtComponent(lowered: string): string | undefined {
 
 /** Map an election kind mentioned in a (lowercased) question to a Kiesraad code prefix. */
 export function extractVerkiezingHint(lowered: string): string | undefined {
-  if (/tweede\s*kamer/.test(lowered)) return "TK";
-  if (/gemeenteraad/.test(lowered)) return "GR";
-  if (/provinciale\s*staten/.test(lowered)) return "PS";
-  if (/europe(es|se)\s*parlement|europese verkiezing/.test(lowered)) return "EP";
+  const code = /\b([a-z]{2})\s?(\d{8})\b/.exec(lowered);
+  if (code) return `${code[1].toUpperCase()}${code[2]}`;
+  if (/tweede\s*kamer|\bkamerverkiezing/.test(lowered)) return "TK";
+  if (/gemeenteraad|\braadsverkiezing|herindelingsverkiezing/.test(lowered)) return "GR";
+  // "Statenverkiezingen" without "Provinciale": the Provinciale Staten.
+  if (/provinciale\s*staten|\bstatenverkiezing/.test(lowered)) return "PS";
+  if (/europe(es|se)\s*parlement|europese\s*(?:parlements)?verkiezing|europarlement|\bep-verkiezing/.test(lowered)) return "EP";
   if (/eerste\s*kamer/.test(lowered)) return "EK";
   if (/waterschap/.test(lowered)) return "WS";
-  const code = /\b([a-z]{2})\s?(\d{8})\b/.exec(lowered);
-  return code ? `${code[1].toUpperCase()}${code[2]}` : undefined;
+  return undefined;
+}
+
+/** The year of an election a question names ("verkiezingen 2022", "in 2019"). */
+export function extractVerkiezingJaar(text: string): number | undefined {
+  const year = /(?<!\d)(19[1-9]\d|20\d{2})(?!\d)/.exec(text);
+  return year ? Number(year[1]) : undefined;
+}
+
+const PROVINCIE_PLACE_RE = new RegExp(`\\b[Pp]rovincie\\s+(${PLACE_CORE})`);
+const GEMEENTE_NAMED_PLACE_RE = new RegExp(`\\b[Gg]emeente\\s+(${PLACE_CORE})`);
+/** "landelijk", "in Nederland", "heel Nederland", "nationaal": the national result, or next to a regional one. */
+const NATIONAL_WORDS_RE = /(?:^|[^\p{L}])(?:landelijk\p{L}*|nationa(?:al|le)|(?:in|heel|rest van)\s+nederland|vergelijk\p{L}*|vergeleken)(?=$|[^\p{L}])/iu;
+
+export interface VerkiezingAsk {
+  /** The election kind or code (extractVerkiezingHint). */
+  verkiezing?: string;
+  jaar?: number;
+  /** The area the question names: after "provincie", "gemeente" or "in". */
+  gebied?: string;
+  /** The level the question names: "provincie X" or "gemeente X". */
+  niveau?: "provincie" | "gemeente";
+  /** National words: the national result, or with an area the national one next to it. */
+  landelijk: boolean;
+}
+
+/**
+ * What an election question asks: the kind and year of the election, the
+ * area and the level. "provincie X" and "gemeente X" name the level; "in X"
+ * leaves it to the source (a Statenverkiezing: the province, any other: the
+ * municipality). No area means national; national words with an area ask
+ * for both, side by side.
+ */
+export function extractVerkiezingAsk(question: string): VerkiezingAsk {
+  const lowered = question.toLowerCase();
+  const provincie = PROVINCIE_PLACE_RE.exec(question)?.[1];
+  const gemeente = GEMEENTE_NAMED_PLACE_RE.exec(question)?.[1];
+  const named = provincie ?? gemeente;
+  // "in Tilburg bij de Tweede Kamerverkiezingen": "bij" and "de" bind place names too, so the
+  // place runs on into the election; cut it there ("Wijk bij Duurstede" stays whole).
+  const gebied = (named ? named.replace(/[?.,;:!]+$/, "") : extractPlaceName(question))
+    ?.replace(/\s+(?:bij|voor|tijdens|van|in|op)\s+(?:de\s+|het\s+)?(?:\S+\s+)?\S*(?:verkiezing|kamer|staten|parlement|raad|waterschap)[\s\S]*$/i, "");
+  return {
+    verkiezing: extractVerkiezingHint(lowered),
+    jaar: extractVerkiezingJaar(question),
+    gebied,
+    niveau: provincie ? "provincie" : gemeente ? "gemeente" : undefined,
+    landelijk: NATIONAL_WORDS_RE.test(question),
+  };
 }
 
 export type EuIntent =
@@ -2253,4 +2304,165 @@ export function detectSubsidieIntent(question: string, today?: string): Subsidie
     ...(sharedFund || farmEu ? { euSharedFund: true } : {}),
     ...(glbAsTopic ? { glbAsTopic: true } : {}),
   };
+}
+
+/**
+ * A question for DNB's statistics (De Nederlandsche Bank): the catalogue
+ * dataset that answers it, a filter on its records where the topic names one
+ * series (the US dollar among 32 currencies, total savings), and the related
+ * datasets for an answer without DNB_API_KEY.
+ */
+export interface DnbIntent {
+  /** Catalogue slug of the dataset (src/sources/dnb-catalog.ts). */
+  slug: string;
+  /** Client-side record filter (dnb_statistics_search 'query'), when the topic names one series. */
+  filter?: string;
+  /** Other catalogue datasets on the topic, best first. */
+  alternatives: string[];
+  /** What the dataset does and does not answer, for the access_note. */
+  note?: string;
+}
+
+interface DnbTopic {
+  re: RegExp;
+  slug: string;
+  note?: string;
+  /** The catalogue search for the related datasets. */
+  related: string;
+  filter?: (q: string) => string | undefined;
+  /** A broad word ("hypotheek", "pensioenfonds", "verzekeraar", "sparen"): a DNB question only with DNB named, a figure word or a year. */
+  broad?: true;
+}
+
+/** A currency named next to an exchange-rate word, as DNB names it in the 'currency' dimension. */
+function dnbCurrency(q: string): string | undefined {
+  if (/australische\s+dollar/.test(q)) return "australian dollar";
+  if (/canadese\s+dollar/.test(q)) return "canadian dollar";
+  if (/\bdollar\b|\busd\b/.test(q)) return "us dollar";
+  if (/\bpond\b|sterling|\bgbp\b/.test(q)) return "pound sterling";
+  if (/\byen\b/.test(q)) return "japanese yen";
+  if (/zwitserse\s+frank|\bchf\b/.test(q)) return "swiss franc";
+  if (/\byuan\b|renminbi/.test(q)) return "yuan";
+  if (/zweedse\s+kroon/.test(q)) return "swedish krona";
+  if (/noorse\s+kroon/.test(q)) return "norwegian krone";
+  if (/deense\s+kroon/.test(q)) return "danish krone";
+  if (/turkse\s+lira/.test(q)) return "turkish lira";
+  return undefined;
+}
+
+/** The interest rate a question names: the series of DNB's MFI household rates. */
+function dnbRateSeries(q: string): string | undefined {
+  if (/hypothe/.test(q)) return "loans for house purchasing - total";
+  if (/deposito/.test(q)) return "deposits with agreed maturity - total";
+  if (/spaar/.test(q)) return "deposits redeemable at notice - total";
+  if (/lening|krediet/.test(q)) return "consumer credit and other loans - total";
+  return undefined;
+}
+
+/**
+ * DNB topics, tried in order: a rate before the thing it is a rate of
+ * ("rente op spaarrekeningen" is about the rate, not the savings), the gold
+ * price before the exchange rates, DNB's own balance sheet before that of the
+ * banks.
+ */
+const DNB_TOPICS: readonly DnbTopic[] = [
+  {
+    re: /(?:spaar|deposito|hypotheek|lenings?|krediet)rente|\brente\p{L}*\s+(?:op|van|voor)\s+(?:de\s+|een\s+|het\s+)?(?:spaar|deposito|hypothe|lening|krediet|consumptie)/u,
+    slug: "mfi-household-deposits-and-loans-interest-rates-month",
+    related: "interest rates deposits loans",
+    filter: dnbRateSeries,
+  },
+  { re: /goudprijs|prijs\s+van\s+(?:het\s+)?goud|gold\s+price/u, slug: "exchange-rates-of-the-euro-and-gold-price-month", related: "exchange rates gold price", filter: () => "gold" },
+  {
+    re: /wisselkoers\p{L}*|valutakoers\p{L}*|eurokoers|dollarkoers|\bkoers\s+van\s+de\s+(?:euro|dollar|yen|pond)|\beuro\s+(?:tegen(?:over)?|ten\s+opzichte\s+van|t\.o\.v\.)\s+de\b|exchange\s+rates?/u,
+    slug: "exchange-rates-of-the-euro-and-gold-price-day",
+    related: "exchange rates euro",
+    filter: dnbCurrency,
+  },
+  { re: /spaargeld\p{L}*|spaartegoed\p{L}*|spaarsaldo\p{L}*|spaarrekening\p{L}*|\bgespaard\b|\bsparen\b|household\s+savings/u, slug: "dutch-household-savings-month", related: "household savings", filter: () => "total savings" },
+  {
+    re: /dekkingsgra(?:ad|den)|funding\s+ratio/u,
+    slug: "individual-pension-fund-data-ftk-quarter",
+    related: "pension funds",
+    filter: () => "policy funding ratio",
+    note: "De beleidsdekkingsgraad staat hier per pensioenfonds (FTK-fondsen); een gemiddelde over alle fondsen staat niet in de DNB Statistics API.",
+  },
+  { re: /rentetermijnstructuur|\birts\b/u, slug: "nominal-irts-for-pension-funds-zero-coupon", related: "pension funds irts" },
+  { re: /pensioenfonds\p{L}*|pensioenvermogen\p{L}*|pension\s+funds?/u, slug: "pension-funds-balance-sheet", related: "pension funds balance sheet", broad: true },
+  {
+    re: /(?:premie|schade|uitkering)\p{L}*\s+(?:van\s+|bij\s+)?(?:\p{L}+\s+)?(?:schade|levens)?verzekeraar|(?:schade|levens)verzekeraar\p{L}*\s+(?:premie|schade|uitkering)/u,
+    slug: "premiums-claims-and-costs-by-line-of-business-of-non-life-insurers-solvency-ii-year",
+    related: "insurers premiums claims",
+  },
+  { re: /(?<!zorg)verzekeraar\p{L}*|verzekeringsmaatschappij\p{L}*|\binsurers?\b/u, slug: "insurance-corporations-balance-sheet-quarter", related: "insurance corporations balance sheet", broad: true },
+  { re: /betalingsbalans\p{L}*|balance\s+of\s+payments/u, slug: "balance-of-payments-quarter", related: "balance of payments" },
+  {
+    re: /(?:betaal|betalings|pin|pinpas|bankpas|kaart|creditcard)fraude|fraude\s+(?:met|bij)\s+(?:betalingen|betaalkaarten|bankpassen|pinpassen|creditcards|het\s+betalingsverkeer)|frauduleuze\s+betalingen|payment\s+fraud/u,
+    slug: "fraudulent-payment-statistics-half-year",
+    related: "fraudulent payment",
+  },
+  { re: /pinbetaling\p{L}*|kaartbetaling\p{L}*|betaalverkeer|contactloo?s\p{L}*\s+betal\p{L}*|betaaltransactie\p{L}*|aantal\s+betalingen/u, slug: "number-and-value-of-retail-payment-transactions", related: "retail payments", broad: true },
+  { re: /balans\s+van\s+(?:de\s+)?(?:dnb|nederlandsche\s+bank)|dnb-balans/u, slug: "balance-sheet-of-de-nederlandsche-bank-month-non-break-adjusted", related: "balance sheet de nederlandsche bank" },
+  { re: /bankbalans\p{L}*|balans(?:totaal)?\s+van\s+(?:de\s+)?(?:nederlandse\s+)?banken|bankensector|bankwezen/u, slug: "balance-sheet-of-the-dutch-banking-sector-consolidated", related: "banks balance sheet" },
+  { re: /monetaire\s+statistiek\p{L}*|geldhoeveelheid|geldaanbod|\bm3\b/u, slug: "key-indicators-monetary-statistics-month", related: "monetary" },
+  {
+    re: /(?:kredietverlening|leningen|kredieten)\s+(?:van\s+banken\s+)?aan\s+(?:het\s+)?(?:bedrijven|ondernemingen|bedrijfsleven|mkb)|bedrijfskredieten|bedrijfsleningen/u,
+    slug: "loans-granted-by-banks-to-non-financial-companies-in-the-netherlands-broken-down-by-economic-activity",
+    related: "loans non-financial companies",
+  },
+  { re: /hypothe(?:ek|ken|cair)\p{L}*|woninghypothe\p{L}*|residential\s+mortgages?/u, slug: "residential-mortgage-loans-provided-to-households-by-sector", related: "residential mortgages", filter: () => "total residential mortgage", broad: true },
+  { re: /beleggingen\s+van\s+huishoudens|beleggen\p{L}*\s+(?:door\s+)?huishoudens|aex-aandelen|effectenbezit/u, slug: "investments-by-dutch-households-in-securities-by-instrument-category", related: "households securities investments" },
+];
+
+/** A figure asked for: what makes a broad DNB word a statistics question. */
+const DNB_FIGURE_RE = /(?:^|[^\p{L}])(?:hoeveel|hoe\s+(?:hoog|groot|veel)|totaal|totale|omvang|aantal|stand|cijfers?|statistiek\p{L}*|ontwikkeling|gemiddeld\p{L}*|bedrag|miljard\p{L}*|miljoen\p{L}*|waarde|volume|groei|stijging|daling|gestegen|gedaald|procent|percentage|balans\p{L}*|vermogen)(?=$|[^\p{L}])|(?<!\d)(?:19|20)\d{2}(?!\d)/u;
+
+/** DNB named: "DNB", "De Nederlandsche Bank". */
+const DNB_NAME_RE = /\bdnb\b|nederlandsche\s+bank/u;
+
+/**
+ * Not a statistics question, even with a DNB word: the law (AOW, the
+ * pensioenwet), supervision, fines, taxes and allowances (box 3, the
+ * renteaftrek, toeslagen), student debt and health insurers.
+ */
+const DNB_NOT_STATISTICS_RE = /\bwet\b|\p{L}+wet\b|wetgeving|wetsvoorstel|\baow\b|aow-|pensioenakkoord|pensioenleeftijd|pensioenregeling|aftrek|toezicht|toezichthouder|boete|sanctie|vergunning|studieschuld|studielening|studiefinanciering|zorgverzeker|belasting|\bbox\s*3\b|vermogensrendementsheffing|toeslag/u;
+
+/** Question words that say nothing about a DNB dataset (for the search when DNB is named without a known topic). */
+const DNB_QUESTION_WORDS = new Set([
+  "wat", "hoe", "hoeveel", "welke", "welk", "waar", "wanneer", "zijn", "hebben", "heeft", "was", "waren", "wordt", "worden",
+  "volgens", "huidige", "actuele", "laatste", "nieuwste", "geeft", "zegt", "staat", "cijfers", "statistiek", "statistieken",
+  "gegevens", "data", "tabel", "over", "nederland", "nederlandse", "nederlandsche", "bank", "dnb", "graag", "hoog", "hoge",
+]);
+
+/**
+ * A question for DNB's statistics, and the dataset that answers it: a known
+ * topic (exchange rates, savings, mortgages, pension funds, ...), or DNB named
+ * with topic words its catalogue finds. Topic words alone are no DNB
+ * question when the question is about the law, supervision or taxes ("Wanneer
+ * gaat de AOW-leeftijd omhoog?", "Wat verandert de pensioenwet voor
+ * pensioenfondsen?"); a bare "rente" or "pensioen" is no topic.
+ */
+export function detectDnbIntent(lowered: string): DnbIntent | undefined {
+  const q = lowered.toLowerCase();
+  if (DNB_NOT_STATISTICS_RE.test(q)) return undefined;
+  const named = DNB_NAME_RE.test(q);
+  const figure = named || DNB_FIGURE_RE.test(q);
+  const topic = DNB_TOPICS.find((t) => t.re.test(q) && (!t.broad || figure));
+  if (topic) {
+    const filter = topic.filter?.(q);
+    return {
+      slug: topic.slug,
+      ...(filter ? { filter } : {}),
+      ...(topic.note ? { note: topic.note } : {}),
+      alternatives: searchDnbCatalog(topic.related).map((e) => e.slug).filter((slug) => slug !== topic.slug).slice(0, 3),
+    };
+  }
+  if (!named) return undefined;
+  const words = q
+    .split(/[^\p{L}\p{N}-]+/u)
+    .filter((w) => w.length >= 4 && !/\d/.test(w) && !DNB_QUESTION_WORDS.has(w));
+  if (!words.length) return undefined;
+  const hits = searchDnbCatalog(words.join(" "));
+  if (!hits.length) return undefined;
+  return { slug: hits[0].slug, alternatives: hits.slice(1, 4).map((e) => e.slug) };
 }

@@ -125,6 +125,8 @@ export interface RouteFacts {
   gehoord: boolean;
   /** The algorithms of a government body (detectAlgoritmeIntent). */
   algoritme: boolean;
+  /** A question for DNB's statistics with a catalogue dataset that answers it (detectDnbIntent). */
+  dnb: boolean;
   /** Two or more planner sources and a multi-source signal: they run side by side. */
   multi: boolean;
   /** The planner sources the multi-source route runs (without the API register when its key is missing). */
@@ -163,6 +165,7 @@ export type RouteId =
   | "tuchtrecht"
   | "gewaspercelen"
   | "luchtmeetnet"
+  | "dnb"
   | "catalogi"
   | "duo_scholen"
   | "cbs"
@@ -218,6 +221,14 @@ export const ROUTES: readonly Route[] = [
   { id: "tuchtrecht", matches: (f) => hasTerm(f.q, TUCHTRECHT_TERMS), sources: one("tuchtrecht") },
   { id: "gewaspercelen", matches: (f) => hasTerm(f.q, GEWAS_TERMS) && Boolean(f.place), sources: one("brp_gewaspercelen") },
   { id: "luchtmeetnet", matches: (f) => hasTerm(f.q, LUCHT_TERMS), sources: one("luchtmeetnet") },
+  // DNB statistics before CBS ("spaargeld van huishoudens", "hypotheken"), but not a question about
+  // parliament, publications, rulings or policy that names a DNB topic ("Kamervragen over de dekkingsgraad").
+  // Without DNB_API_KEY the route answers with the catalogue's datasets, without a request.
+  {
+    id: "dnb",
+    matches: (f) => f.dnb && !f.rijk && !hasTerm(f.q, TK_TERMS) && !hasTerm(f.q, OB_TERMS) && !hasTerm(f.q, CASE_LAW_TERMS),
+    sources: one("dnb"),
+  },
   { id: "catalogi", matches: (f) => hasTerm(f.q, CATALOGI_TERMS), sources: one("samenwerkende_catalogi") },
   {
     id: "duo_scholen",

@@ -994,13 +994,44 @@
   },
   {
     "id": "ask_router_verkiezingen",
-    "description": "Router: verkiezingsuitslag vraag",
+    "description": "Router: verkiezingsuitslag vraag (the result in Tilburg, not the national one)",
     "tool": "nl_gov_ask",
     "args": {
       "question": "Wat was de verkiezingsuitslag in Tilburg bij de Tweede Kamerverkiezingen?",
       "top": 10
     },
-    "minRecords": 1
+    "minRecords": 1,
+    "summaryIncludes": [
+      "Tweede Kamer",
+      "Tilburg (gemeente)"
+    ]
+  },
+  {
+    "id": "ask_router_verkiezingen_provincie",
+    "description": "Router: a Statenverkiezing of a year in a province gives the provincial result",
+    "tool": "nl_gov_ask",
+    "args": {
+      "question": "Uitslag Provinciale Statenverkiezingen 2023 in Noord-Brabant",
+      "top": 10
+    },
+    "minRecords": 1,
+    "summaryIncludes": [
+      "Provinciale Staten",
+      "Noord-Brabant (provincie)"
+    ]
+  },
+  {
+    "id": "ask_router_dnb",
+    "description": "Router: DNB statistics (with DNB_API_KEY the newest savings figures, without it the catalogue's datasets)",
+    "tool": "nl_gov_ask",
+    "args": {
+      "question": "Hoeveel spaargeld hebben Nederlandse huishoudens?",
+      "top": 5
+    },
+    "minRecords": 1,
+    "summaryIncludes": [
+      "DNB-statistieken"
+    ]
   },
   {
     "id": "ask_router_aanbestedingen",

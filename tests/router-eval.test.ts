@@ -58,6 +58,8 @@ const LABEL_SOURCES: Record<string, readonly string[]> = {
   subsidiesRvo: ["rvo_subsidies"],
   subsidiesEu: ["eu_funding"],
   subsidiesOnderzoek: ["nl_onderzoekscalls"],
+  // DNB statistics: with its key the dataset's records, without it the catalogue's datasets.
+  dnb: ["dnb"],
 };
 
 /**
@@ -67,7 +69,7 @@ const LABEL_SOURCES: Record<string, readonly string[]> = {
  */
 const NO_ROUTE_LABELS = [
   "adressen", "adres", "rdw", "bestemmingsplannen", "bestemmingsplan", "vergunningen", "vergunning", "wetten",
-  "energielabels", "energielabel", "politie", "ongevallen", "ov", "water", "bodem", "zorg", "dnb", "rivm",
+  "energielabels", "energielabel", "politie", "ongevallen", "ov", "water", "bodem", "zorg", "rivm",
   "organisaties", "eurostat",
 ];
 
@@ -107,7 +109,6 @@ const KNOWN_LABEL_MISMATCHES: string[] = [
   "energielabels | Hoeveel woningen hebben energielabel A in Utrecht? -> cbs",
   "energielabel | Hoeveel woningen in Amersfoort hebben label C of slechter? -> cbs",
   "energielabel | Energielabels van scholen in Utrecht -> duo",
-  "dnb | DNB statistieken hypotheken 2025 -> cbs",
   "eurostat | Eurostat werkloosheid in de eurozone -> cbs",
   // The document search (ORI, publications, Tweede Kamer, Rijksoverheid) takes questions about laws, organisations or plans.
   "bestemmingsplannen | Welke ruimtelijke plannen gelden er in Amersfoort? -> ori",
@@ -167,6 +168,7 @@ describe("nl_gov_ask routing over the labelled corpus", () => {
     vi.stubEnv("OVERHEID_API_KEY", "");
     vi.stubEnv("KNMI_API_KEY", "");
     vi.stubEnv("GEHOORD_KEY", "");
+    vi.stubEnv("DNB_API_KEY", "");
     for (const c of cases) {
       vi.stubEnv("DSO_API_KEY", c.dsoKey ? "test-key" : "");
       const plan = await harness.plan(c.question);

@@ -41,8 +41,10 @@ import type { KoopCollectieSource } from "../sources/koop-collecties.js";
 import type { BrpGewasperceelSource } from "../sources/brp-gewaspercelen.js";
 import type { VerkiezingsuitslagenSource } from "../sources/verkiezingsuitslagen.js";
 import { matchesTerm, hasTerm, CBS_TERMS, TK_TERMS, OB_TERMS, RIJK_TERMS, RIJK_OFFICE_TERMS, BUDGET_TERMS, DUO_TERMS, API_TERMS, CASE_LAW_TERMS, ENFORCEMENT_TERMS, EXAM_TERMS, SCHOOL_TERMS, duoSector, routeChain, firstRoute, type RouteFacts, type RouteId } from "./routes.js";
-import { extractPlaceName, cbsNarrowingCandidates, extractLuchtComponent, extractVerkiezingHint, detectEuIntent, shouldDeepenTweedeKamerQuery, MUNICIPAL_SCOPE_WORDS, ORGANISATION_WORDS, uitsprakenSense, detectPolicyIntent, detectDebatIntent, detectGehoordIntent, gehoordQuery, gehoordLongestTerm, detectAlgoritmeIntent, DSO_DOCUMENT_WORDS_RE, dsoWords, type DsoIntent, detectDsoIntent, toPhraseQuery, toOriQuery, oriPlacePhrase, detectEcliIntent, detectForeignEcliIntent, detectWetArtikelIntent, detectResearchOrgIntent, extractPopulationPlace, extractPopulationYear, type ResearchOrg, detectSubsidieIntent, narrowSubsidieIntent, type SubsidieIntent, type SubsidieSource } from "./intents.js";
+import { extractPlaceName, cbsNarrowingCandidates, extractLuchtComponent, extractVerkiezingAsk, detectDnbIntent, detectEuIntent, shouldDeepenTweedeKamerQuery, MUNICIPAL_SCOPE_WORDS, ORGANISATION_WORDS, uitsprakenSense, detectPolicyIntent, detectDebatIntent, detectGehoordIntent, gehoordQuery, gehoordLongestTerm, detectAlgoritmeIntent, DSO_DOCUMENT_WORDS_RE, dsoWords, type DsoIntent, detectDsoIntent, toPhraseQuery, toOriQuery, oriPlacePhrase, detectEcliIntent, detectForeignEcliIntent, detectWetArtikelIntent, detectResearchOrgIntent, extractPopulationPlace, extractPopulationYear, type ResearchOrg, detectSubsidieIntent, narrowSubsidieIntent, type SubsidieIntent, type SubsidieSource } from "./intents.js";
 import { KnmiSource } from "../sources/knmi.js";
+import { DnbStatisticsSource, dnbCatalogEntry, dnbDatasetPath } from "../sources/dnb-statistics.js";
+import { DNB_CATALOG_VERSION } from "../sources/dnb-catalog.js";
 
 /** data.match of a Tweede Kamer record that holds the words of a name apart, not as the phrase (nl_gov_ask). */
 const TK_WORDS_APART = "woorden afzonderlijk";
@@ -982,6 +984,8 @@ export function registerNlGovAsk(server: McpServer, deps: NlGovAskDeps): void {
           topicTerms(questionForSearch, [...MUNICIPAL_SCOPE_WORDS, ...ORGANISATION_WORDS, "raad", "college", gemeenteForOri, ...contentRequestWords], namedNationalRouteWords)
         : [];
 
+      // A DNB statistics question and its dataset; on the whole question, as a year counts as a figure.
+      const dnbIntent = detectDnbIntent(decodedQuestion.toLowerCase());
       // The routes this question takes, in the order below (./routes.ts): a
       // route runs only when the chain holds it, and dryRun plans the first.
       const routeFacts: RouteFacts = {
@@ -997,6 +1001,7 @@ export function registerNlGovAsk(server: McpServer, deps: NlGovAskDeps): void {
         debat: Boolean(debatArgs),
         gehoord: Boolean(gehoordArgs),
         algoritme: Boolean(algoritmeIntent),
+        dnb: Boolean(dnbIntent),
         multi: multiIntentSignal && uniquePlannerCandidates.length >= 2,
         // As the multi-source route runs them: the API register only with its key.
         multiSources: uniquePlannerCandidates.filter((c) => c !== "api" || Boolean(process.env[ENV_KEYS.OVERHEID_API_KEY])),
@@ -1016,6 +1021,19 @@ export function registerNlGovAsk(server: McpServer, deps: NlGovAskDeps): void {
           ? "earthquakes"
           : "observations";
       const takes = (id: RouteId): boolean => routes.has(id);
+      // The DNB route reads the newest records with its key, and gives the catalogue's datasets without.
+      const dnbKey = process.env[ENV_KEYS.DNB_API_KEY]?.trim();
+      // An election question: the kind, year, area and level it names (the source decides an ambiguous name).
+      const verkiezingAsk = extractVerkiezingAsk(decodedQuestion);
+      const verkiezingArgs = {
+        verkiezing: verkiezingAsk.verkiezing,
+        jaar: verkiezingAsk.verkiezing && /\d{8}/.test(verkiezingAsk.verkiezing) ? undefined : verkiezingAsk.jaar,
+        gebied: verkiezingAsk.gebied,
+        niveau: verkiezingAsk.niveau,
+        // Without a gebied the source looks for the region names in the question itself.
+        vraag: decodedQuestion,
+        metLandelijk: verkiezingAsk.landelijk,
+      };
 
       if (dryRun) {
         const endpointByCandidate: Record<string, string> = {
@@ -1191,7 +1209,17 @@ export function registerNlGovAsk(server: McpServer, deps: NlGovAskDeps): void {
               connector: "verkiezingsuitslagen",
               method: "GET",
               url: "https://www.verkiezingsuitslagen.nl",
-              params: defined({ verkiezing: extractVerkiezingHint(q), gebied: routeFacts.place, question: decodedQuestion, top }),
+              params: defined({ verkiezing: verkiezingArgs.verkiezing, jaar: verkiezingArgs.jaar, gebied: verkiezingArgs.gebied, niveau: verkiezingArgs.niveau, landelijk: verkiezingArgs.metLandelijk || undefined, question: decodedQuestion, top }),
+            }];
+          }
+          // Without its key the DNB route answers with the catalogue's datasets, without a request.
+          if (first.id === "dnb" && dnbIntent) {
+            if (!dnbKey) return [];
+            return [{
+              connector: "dnb",
+              method: "GET",
+              url: `https://api.dnb.nl/${dnbDatasetPath(dnbIntent.slug)}`,
+              params: defined({ dataset: dnbIntent.slug, query: dnbIntent.filter, sort: "period", sortDirection: "desc", rows: top, question: decodedQuestion }),
             }];
           }
           if (first.id === "gewaspercelen") {
@@ -2238,26 +2266,47 @@ export function registerNlGovAsk(server: McpServer, deps: NlGovAskDeps): void {
       // ones: "verkiezingsuitslag in Tilburg" mentions a municipality, which the
       // CBS branch would otherwise happily swallow.
       if (takes("verkiezingen")) try {
-        const gebied = extractPlaceName(decodedQuestion);
-        const out = await timed("verkiezingsuitslagen", () =>
-          verkiezingsuitslagen.uitslag({ verkiezing: extractVerkiezingHint(q), gebied }),
-        );
+        const out = await timed("verkiezingsuitslagen", () => verkiezingsuitslagen.uitslag(verkiezingArgs));
         if (out.uitslag) {
           const u = out.uitslag;
-          const records = u.partijen.slice(0, top).map((p) => record(
-            "verkiezingsuitslagen",
-            p.partij,
-            u.url,
-            { partij: p.partij, aantal_stemmen: p.aantalStemmen, percentage: p.percentage, aantal_zetels: p.aantalZetels, verkiezing: u.verkiezingCode, gebied: u.gebied, niveau: u.niveau, opkomst_percentage: u.opkomstPercentage },
-            `${p.aantalStemmen ?? "?"} stemmen (${p.percentage ?? "?"}%)`,
-            u.verkiezingDatum,
-          ));
+          // Next to a regional result, when the question compares: the party's national share.
+          const national = new Map((out.landelijk?.partijen ?? []).map((p) => [p.partij, p]));
+          const records = u.partijen.slice(0, top).map((p) => {
+            const land = national.get(p.partij);
+            return record(
+              "verkiezingsuitslagen",
+              p.partij,
+              u.url,
+              {
+                partij: p.partij,
+                aantal_stemmen: p.aantalStemmen,
+                percentage: p.percentage,
+                aantal_zetels: p.aantalZetels,
+                verkiezing: u.verkiezingCode,
+                verkiezing_naam: u.verkiezingNaam,
+                gebied: u.gebied,
+                niveau: u.niveau,
+                opkomst_percentage: u.opkomstPercentage,
+                ...(out.landelijk ? { landelijk_percentage: land?.percentage ?? null, landelijk_stemmen: land?.aantalStemmen ?? null, landelijk_zetels: land?.aantalZetels ?? null } : {}),
+              },
+              `${p.aantalStemmen ?? "?"} stemmen (${p.percentage ?? "?"}%)${p.aantalZetels ? `, ${p.aantalZetels} zetels` : ""}${land ? `; landelijk ${land.percentage ?? "?"}%` : ""}`,
+              u.verkiezingDatum,
+            );
+          });
           if (records.length) {
+            // An area the election does not have is said in the summary, not only in the note.
+            const where = out.gebiedNietGevonden
+              ? `${u.gebied} (LANDELIJK; '${out.gebiedNietGevonden}' niet gevonden bij deze verkiezing)`
+              : `${u.gebied} (${u.niveau === "land" ? "landelijk" : u.niveau}${out.landelijk ? ", met landelijke uitslag ernaast" : ""})`;
             return askSuccess({
-              summary: `Router: Verkiezingsuitslagen ${u.verkiezingNaam} — ${u.gebied} (${records.length} partijen)`,
+              summary: `Router: Verkiezingsuitslagen ${u.verkiezingNaam} ${u.verkiezingDatum} — ${where} (${records.length} partijen)`,
               records,
               provenance: prov("nl_gov_ask", out.endpoint, out.params, records.length, u.partijen.length),
-              access_note: mergeAccessNotes(`Opkomst ${u.opkomstPercentage ?? "?"}%.`, out.access_note),
+              access_note: mergeAccessNotes(
+                `Opkomst ${u.opkomstPercentage ?? "?"}%${out.landelijk ? ` (landelijk ${out.landelijk.opkomstPercentage ?? "?"}%)` : ""}.`,
+                out.access_note,
+                "Verkiezing, jaar en gebied komen uit de vraag; een ander gebied of een andere verkiezing: verkiezingsuitslagen_search met 'gebied' en 'verkiezing'.",
+              ),
               total: u.partijen.length,
             });
           }
@@ -2386,6 +2435,66 @@ export function registerNlGovAsk(server: McpServer, deps: NlGovAskDeps): void {
         routeEmpty("Luchtmeetnet", "luchtmeetnet:no_results");
       } catch (e) {
         routeFailed("Luchtmeetnet", "luchtmeetnet", e);
+      }
+
+      if (takes("dnb") && dnbIntent) try {
+        const entry = dnbCatalogEntry(dnbIntent.slug)!;
+        const datasets = [dnbIntent.slug, ...dnbIntent.alternatives].map((slug) => dnbCatalogEntry(slug)).filter((e) => e !== undefined);
+        const catalogRecords = datasets.map((e) => record(
+          "dnb",
+          e.title,
+          `https://api.dnb.nl/${dnbDatasetPath(e.slug)}`,
+          { slug: e.slug, dataset: dnbDatasetPath(e.slug), category: e.category, description: e.description, unit: e.unit, dimensions: e.dimensions, deprecated: e.deprecated ?? false },
+          `${e.deprecated ? "[deprecated] " : ""}${e.description}`,
+        ));
+        const datasetNote = `Vraag over DNB-statistieken: dataset '${entry.title}' (${entry.slug}) uit de DNB-catalogus (${DNB_CATALOG_VERSION})${dnbIntent.filter ? `, records gefilterd op '${dnbIntent.filter}'` : ""}.${dnbIntent.note ? ` ${dnbIntent.note}` : ""}`;
+        // Without the key: the datasets that answer the question, and what it takes to read them.
+        if (!dnbKey) {
+          return askSuccess({
+            summary: `Router: DNB-statistieken — dataset '${entry.title}' gevonden; de cijfers vereisen DNB_API_KEY (${catalogRecords.length} datasets uit de catalogus)`,
+            records: catalogRecords,
+            provenance: prov("nl_gov_ask", `https://api.dnb.nl/statisticsdata/${DNB_CATALOG_VERSION}`, { mode: "catalog", dataset: entry.slug }, catalogRecords.length, catalogRecords.length),
+            access_note: mergeAccessNotes(
+              datasetNote,
+              "DNB_API_KEY ontbreekt: dit zijn de datasets uit de catalogus, nog zonder cijfers. Met een gratis sleutel (My DNB-account, product 'Public' op https://api.portal.dnb.nl, als DNB_API_KEY) geeft deze vraag de nieuwste cijfers; of gebruik dnb_statistics_search met dataset = data.slug.",
+            ),
+            total: catalogRecords.length,
+          });
+        }
+        const source = new DnbStatisticsSource(config, dnbKey);
+        let out = await timed("dnb", () => source.search({ dataset: dnbIntent.slug, query: dnbIntent.filter, rows: top }));
+        let filterNote: string | undefined;
+        if (!out.items.length && dnbIntent.filter) {
+          // The series may be named otherwise now: the newest records of the whole dataset.
+          fallbackSteps.push("dnb:filter_no_results");
+          filterNote = `Geen records met '${dnbIntent.filter}'; de nieuwste records van de hele dataset gegeven.`;
+          out = await timed("dnb", () => source.search({ dataset: dnbIntent.slug, rows: top }));
+        }
+        const records = out.items.map((x) => record(
+          "dnb",
+          x.title,
+          x.url,
+          { id: x.id, dataset: x.dataset, period: x.period, value: x.value, unit: x.unit, label: x.label, frequency: x.frequency, dimensions: x.dimensions, last_release_date: out.lastReleaseDate },
+          x.unit ? `${x.value ?? ""} ${x.unit}`.trim() : String(x.value ?? ""),
+          x.period,
+        ));
+        if (records.length) {
+          return askSuccess({
+            summary: `Router: DNB-statistieken — ${entry.title} (${records.length} datapunten, nieuwste periode ${out.items[0].period || "?"})`,
+            records,
+            provenance: prov("nl_gov_ask", out.endpoint, out.params, records.length, out.total),
+            access_note: mergeAccessNotes(
+              datasetNote,
+              filterNote,
+              dnbIntent.alternatives.length ? `Verwante datasets: ${dnbIntent.alternatives.join(", ")} (dnb_statistics_search met dataset = slug).` : undefined,
+              out.access_note,
+            ),
+            total: out.total,
+          });
+        }
+        routeEmpty("DNB-statistieken", "dnb:no_results");
+      } catch (e) {
+        routeFailed("DNB-statistieken", "dnb", e);
       }
 
       if (takes("catalogi")) try {

@@ -4086,7 +4086,9 @@ server.registerTool(
     description: "Get Dutch election results per party from the Kiesraad databank (Databank Verkiezingsuitslagen): votes, percentage and seats, nationally or for one province or municipality, plus turnout (opkomst) and blank/invalid votes. Covers Tweede Kamer, Gemeenteraad, Provinciale Staten, Europees Parlement, Eerste Kamer, waterschappen and referenda. Use for 'hoe stemde gemeente X', 'uitslag verkiezingen', 'opkomst in Y'.",
     inputSchema: {
       verkiezing: z.string().optional().describe("Election code (e.g. 'TK20251029'), election kind ('TK', 'gemeenteraad', 'Europees Parlement') or empty for the most recent election."),
-      gebied: z.string().optional().describe("Municipality or province name for a regional result, e.g. 'Tilburg' or 'Overijssel'. Empty returns the national result."),
+      gebied: z.string().optional().describe("Municipality, province or waterschap name for a regional result, e.g. 'Tilburg' or 'Overijssel'. Empty returns the national result. An area the election does not have returns the national result and says so in access_note."),
+      jaar: z.number().int().min(1900).max(2100).optional().describe("Year of the election, with a kind in 'verkiezing' (e.g. verkiezing 'gemeenteraad', jaar 2022); older elections are looked up on the databank's further overview pages."),
+      niveau: z.enum(["provincie", "gemeente", "waterschap"]).optional().describe("Level for a name that is both a province and a municipality (Utrecht, Groningen). Default: the province for Provinciale Staten, else the municipality."),
       list_elections: z.boolean().default(false).describe("Return the list of available elections instead of a result."),
       top: z.number().int().min(1).max(config.limits.maxRows).default(50),
       ...paginationInputSchema,
@@ -4095,10 +4097,10 @@ server.registerTool(
       dryRun: z.boolean().default(false),
     },
     annotations: TOOL_ANNOTATIONS,
-  }, async ({ verkiezing, gebied, list_elections, top, offset, limit, outputFormat, verbose, dryRun }) => {
+  }, async ({ verkiezing, gebied, jaar, niveau, list_elections, top, offset, limit, outputFormat, verbose, dryRun }) => {
     try {
       const effectiveLimit = limit ?? top;
-      if (dryRun) return dryRunPayload({ connector: "verkiezingsuitslagen", url: "https://www.verkiezingsuitslagen.nl/verkiezingen/detailJson", params: { verkiezing, gebied, list_elections } });
+      if (dryRun) return dryRunPayload({ connector: "verkiezingsuitslagen", url: "https://www.verkiezingsuitslagen.nl/verkiezingen/detailJson", params: { verkiezing, gebied, jaar, niveau, list_elections } });
       const started = Date.now();
 
       if (list_elections) {
@@ -4115,7 +4117,7 @@ server.registerTool(
         return toMcpToolPayload(buildFormattedResponse({ summary: `${records.length} beschikbare verkiezingen`, records, provenance: prov("verkiezingsuitslagen_search", listed.endpoint, { list_elections: "true" }, records.length, records.length), outputFormat, offset, limit: effectiveLimit, total: records.length, access_note: "Overzicht van gepubliceerde verkiezingen in de Kiesraad-databank. Gebruik 'code' als verkiezing-parameter.", verbose: singleConnectorVerbose({ enabled: verbose, connector: "verkiezingsuitslagen", endpoint: listed.endpoint, responseTimeMs }) }));
       }
 
-      const out = await verkiezingsuitslagen.uitslag({ verkiezing, gebied });
+      const out = await verkiezingsuitslagen.uitslag({ verkiezing, gebied, jaar, niveau });
       const responseTimeMs = Date.now() - started;
 
       if (!out.uitslag) {
@@ -4141,7 +4143,7 @@ server.registerTool(
       ));
 
       const context = `${u.verkiezingNaam} ${u.verkiezingDatum} — ${u.gebied}: opkomst ${u.opkomstPercentage ?? "?"}%, ${u.geldigeStemmen ?? "?"} geldige stemmen.`;
-      const response = buildFormattedResponse({ summary: `${records.length} partijuitslagen — ${u.gebied} (${u.verkiezingNaam})`, records, provenance: prov("verkiezingsuitslagen_search", out.endpoint, out.params, Math.min(effectiveLimit, Math.max(0, records.length - offset)), records.length), outputFormat, offset, limit: effectiveLimit, total: records.length, access_note: mergeAccessNotes(context, out.access_note), verbose: singleConnectorVerbose({ enabled: verbose, connector: "verkiezingsuitslagen", endpoint: out.endpoint, responseTimeMs }) });
+      const response = buildFormattedResponse({ summary: `${records.length} partijuitslagen — ${u.gebied}${out.gebiedNietGevonden ? ` (landelijk; '${out.gebiedNietGevonden}' niet gevonden bij deze verkiezing)` : ""} (${u.verkiezingNaam})`, records, provenance: prov("verkiezingsuitslagen_search", out.endpoint, out.params, Math.min(effectiveLimit, Math.max(0, records.length - offset)), records.length), outputFormat, offset, limit: effectiveLimit, total: records.length, access_note: mergeAccessNotes(context, out.access_note), verbose: singleConnectorVerbose({ enabled: verbose, connector: "verkiezingsuitslagen", endpoint: out.endpoint, responseTimeMs }) });
       return toMcpToolPayload(response);
     } catch (e) {
       return toMcpToolPayload(mapSourceError(e, "Kiesraad Verkiezingsuitslagen", "https://www.verkiezingsuitslagen.nl"));

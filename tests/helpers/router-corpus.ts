@@ -1176,6 +1176,22 @@ export const ROUND_FOUR: Record<string, string[]> = {
   ],
   verkiezingen: [
     "Uitslag gemeenteraadsverkiezingen 2022 Utrecht",
+    // The level from the question: a municipality, a province, the country; a Statenverkiezing in a province.
+    "Wat was de verkiezingsuitslag in Tilburg bij de Tweede Kamerverkiezingen?",
+    "Uitslag Provinciale Statenverkiezingen 2023 in Noord-Brabant",
+    "Hoeveel zetels kreeg de PVV bij de Tweede Kamerverkiezingen 2025?",
+    "Statenverkiezingen 2019 in de provincie Utrecht",
+    "Gemeenteraadsverkiezingen 2022 Utrecht uitslag",
+    "Uitslag van de Europese verkiezingen in de gemeente Groningen",
+    "Landelijke uitslag van de Tweede Kamerverkiezingen 2023",
+  ],
+  dnb: [
+    "Wat is de huidige wisselkoers van de euro tegen de dollar volgens DNB?",
+    "Hoeveel spaargeld hebben Nederlandse huishoudens?",
+    "Hoe hoog is de dekkingsgraad van pensioenfondsen?",
+    "Hoeveel hypotheekschuld hebben huishoudens in totaal?",
+    "Betalingsbalans van Nederland volgens De Nederlandsche Bank",
+    "Hoeveel betaalfraude was er in 2025?",
   ],
   overig: [
     "Hoeveel boetes zijn er uitgedeeld op grond van artikel 5 WVW?",
@@ -1353,6 +1369,16 @@ export const NOT_THIS_ROUTE: Record<string, string[]> = {
     "Welke subsidies zijn er voor waterstof?",
     // A joint undertaking's calls are in the EU portal.
     "Welke Chips Joint Undertaking calls staan open?",
+  ],
+  // A bare "rente" or "pensioen", the law, parliament or taxes are no DNB statistics question.
+  dnb: [
+    "Wanneer gaat de AOW-leeftijd omhoog?",
+    "Wat verandert de nieuwe pensioenwet voor pensioenfondsen?",
+    "Kamervragen over de dekkingsgraad van pensioenfondsen",
+    "Hoeveel rente betaal ik over mijn studieschuld?",
+    "Wat is de rente?",
+    "Hoe werkt de hypotheekrenteaftrek?",
+    "Hoeveel belasting betaal ik over mijn spaargeld?",
   ],
   wodc: [
     "Welke API heeft het WODC?",
