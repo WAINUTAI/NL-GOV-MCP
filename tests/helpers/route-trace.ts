@@ -66,7 +66,7 @@ export function sourceOfUrl(raw: string): string {
   if (host === "www.scp.nl") return "scp";
   if (host === "repository.wodc.nl") return "wodc";
   if (host === "publications.europa.eu" || host === "eur-lex.europa.eu") return "eu_cellar";
-  if (host === "api.openraadsinformatie.nl") return "ori";
+  if (host === "openraadsinformatie.nl") return "ori";
   if (host === "algoritmes.overheid.nl") return "algoritmeregister";
   // The subsidy route's funders: the EU portal's search API, RVO (open data and its pages), NWO (and its units) and ZonMw.
   if (host === "api.tech.ec.europa.eu") return "eu_funding";

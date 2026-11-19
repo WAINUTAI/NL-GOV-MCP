@@ -94,7 +94,7 @@ describe("dnb_statistics_search: a refused dataset is invalid_input", () => {
     const payload = await callTool("dnb_statistics_search", { dataset: "statisticsdata/v1/voorbeeld-reeks", rows: 3 });
     expect(payload.error).toBeUndefined();
     expect(payload.records).toHaveLength(1);
-    expect(String((fetchMock.mock.calls[0] as unknown[])[0])).toBe("https://api.dnb.nl/statisticsdata/v1/voorbeeld-reeks");
+    expect(String((fetchMock.mock.calls[0] as unknown[])[0]).split("?")[0]).toBe("https://api.dnb.nl/statisticsdata/v1/voorbeeld-reeks");
   });
 });
 

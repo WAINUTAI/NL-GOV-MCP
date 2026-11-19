@@ -36,7 +36,7 @@ export const RVO_SUBSIDIES_ENDPOINT = `${SITE}/api/v1/opendata/subsidies`;
 export const RVO_SUBSIDIES_CONNECTOR = "rvo_subsidies";
 /**
  * Connector of the public pages read for status, period and budget: apart from the API,
- * so a slow page cannot trip the breaker of the catalogue (as ori_pages for ORI).
+ * so a slow page cannot trip the breaker of the catalogue.
  */
 export const RVO_SUBSIDIES_PAGES_CONNECTOR = "rvo_subsidies_pages";
 /**

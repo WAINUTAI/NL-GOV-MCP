@@ -3,86 +3,138 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { loadConfig } from "../src/config.js";
 import { createServer } from "../src/server.js";
-import { assemblePages, OriSource, pageRanges, pagesWithTerm, parsePagina } from "../src/sources/ori.js";
+import { OriSource, passagesWithTerm } from "../src/sources/ori.js";
 import { clearHttpCache, getHttpCacheStats } from "../src/utils/connector-runtime.js";
 
 const config = loadConfig();
+const DOC_ID = "document:notubiz:gemeente:delft:17299426";
+const DOC_URL = "https://fsn1.your-objectstorage.com/woozi-dev/documents/notubiz/gemeente/delft/17299426/1-2026-09-29T11_42_31/Rapport Rekenkamer - Parkeerbeleid Delft.pdf";
+/** The same link as a valid URL (spaces escaped), as the tool gives it. */
+const DOC_HREF = new URL(DOC_URL).href;
 
-const ALIASES = {
-  ori_delft_20250407054803: { aliases: { ori_delft: {} } },
-  ori_den_haag_20250408204203: { aliases: { ori_den_haag: {} } },
-  ori_heemskerk_20250506181303: { aliases: {} },
-  ori_heemskerk_20251120105722: { aliases: { ori_heemskerk: {} } },
+/** Parts of the text of a public Delft Rekenkamer report, as ORI's markdownText has it (blank lines included). */
+const DOC_TEXT = [
+  "# Rekenkameronderzoek Parkeerbeleid Delft\n\n\n\nJuli 2026\n\n## **Inhoudsopgave**",
+  "**2. Wat is het parkeerbeleid van de gemeente Delft?** **11**\n2.1. Wat is parkeerbeleid? 11",
+  "  - De gastvrijheid wordt gediend met een concurrerend parkeertarief, zodat Delft\neen aantrekkelijke (binnen)stad blijft in de regio.",
+  "  - Door het invoeren van digitalisering behaalt Delft structureel meer efficiency,\nwaarmee de toekomstvastheid en de betaalbaarheid van het parkeren gediend\nzijn.",
+  "  - Nieuwe parkeernormering faciliteert maatwerk en flexibiliteit, waarmee\nruimtelijke ontwikkelingen en de bijbehorende parkeervraagstukken consistent\ninvulling kunnen krijgen",
+  "  - Parking Delft BV speelt een belangrijke rol bij het onderzoek naar een integraal\nparkeerbedrijf, met het oog op het rendabeler maken van de parkeergarages.",
+  "De doelstellingen in de Kadernota Parkeerbeleid 2013–2020 zijn algemeen geformuleerd.",
+].join("\n\n\n");
+
+/** GET /api/entities/<document id>, as ORI answered it (text shortened). */
+const DOCUMENT = {
+  entityId: DOC_ID,
+  entityType: "Document",
+  entityTypeLabel: "Document",
+  title: "Rapport Rekenkamer - Parkeerbeleid Delft",
+  organization: "Delft",
+  date: "8 september 2026",
+  sortDate: "2026-09-08T17:30:00Z",
+  dateModified: "29 september 2026",
+  dateModifiedIso: "2026-09-29T09:42:31Z",
+  markdownText: DOC_TEXT,
+  downloadUrl: DOC_URL,
+  contentType: "application/pdf",
+  pdfUrl: DOC_URL,
+  meetingId: "meeting:notubiz:gemeente:delft:1424976",
+  sourceUrl: "https://api.notubiz.nl/document/17299426/1",
 };
 
-const ORGS = {
-  hits: {
-    total: { value: 3, relation: "eq" },
-    hits: [
-      { _index: "ori_delft_20250407054803", _source: { name: "Gemeente Delft", classification: "Municipality" } },
-      { _index: "ori_den_haag_20250408204203", _source: { name: "Gemeente Den Haag", classification: "Municipality" } },
-      { _index: "ori_heemskerk_20251120105722", _source: { name: "Gemeente Heemskerk", classification: "Municipality" } },
+/** A Delft council meeting: Notubiz nests sub-items under their heading, documents sit on the sub-item. */
+const MEETING = {
+  entityId: "meeting:notubiz:gemeente:delft:1431203",
+  entityType: "Meeting",
+  entityTypeLabel: "Vergadering",
+  title: "Vergadering 2026-11-12 19:00:00",
+  organization: "Delft",
+  date: "12 november 2026",
+  sortDate: "2026-11-12T18:00:00Z",
+  sourceUrl: "https://delft.notubiz.nl/vergadering/1431203/Begrotingsraad+%2B+Algemene+beschouwingen",
+  agenda: [
+    { classification: "agenda_point", id: "agenda_item:notubiz:gemeente:delft:10710044", is_heading: false, number: "1.", order: 1, title: "Opening en mededelingen" },
+    {
+      agenda_items: [
+        {
+          classification: "agenda_point",
+          id: "agenda_item:notubiz:gemeente:delft:10710213",
+          is_heading: false,
+          number: "4.1",
+          order: 1,
+          parent: "agenda_item:notubiz:gemeente:delft:10710046",
+          title: "Programmabegroting 2027-2030 (2640572)",
+          documents: [
+            {
+              content_type: "application/pdf",
+              file_name: "M 4_1_18 Motie Energiecoöperaties aan zet voor buurt-energiehubs - Volt, PRO.pdf",
+              id: "document:notubiz:gemeente:delft:17731017",
+              name: "M 4.1.18 Motie Energiecoöperaties aan zet voor buurt-energiehubs - Volt, PRO",
+              original_url: "https://api.notubiz.nl/document/17731017/1",
+              downloadUrl: "/api/entities/document%3Anotubiz%3Agemeente%3Adelft%3A17731017/pdf",
+            },
+          ],
+        },
+      ],
+      classification: "agenda_point",
+      id: "agenda_item:notubiz:gemeente:delft:10710046",
+      is_heading: false,
+      number: "4.",
+      order: 7,
+      title: "Bespreekagenda",
+    },
+  ],
+  motions: [
+    { id: "motion:notubiz:gemeente:delft:1229856", name: "M 4.1.17 Motie Gemeentelijk initiatief voor een energy hub Volt (Verworpen)", motion_type: "Moties", status: "Verworpen", result: "verworpen", parties: ["Volt"] },
+  ],
+  recordings: [{ id: "recording:notubiz:gemeente:delft:405851", media_type: "video", transcript_kind: "asr", segments: [{ start_seconds: 0, end_seconds: 10, text: "Goedenavond" }] }],
+};
+
+/** A Utrecht amendment with its text and the votes (names left out). */
+const MOTION = {
+  entityId: "motion:ibabs:gemeente:utrecht:acbdc311-654b-4b06-b7b5-c8633c748986",
+  entityType: "Motion",
+  entityTypeLabel: "Motie",
+  title: "A74 Geen betaald parkeren op zondagochtend",
+  organization: "Utrecht",
+  date: "12 november 2026",
+  sortDate: "2026-11-12T09:00:00Z",
+  markdownText: "# Amendement: Geen betaald parkeren op zondagochtend\n\nDe gemeenteraad van Utrecht, in vergadering bijeen op 12 november 2026",
+  downloadUrl: "https://fsn1.your-objectstorage.com/woozi-dev/documents/ibabs/gemeente/utrecht/14ecd885-f4d4-4dfc-b16a-6ff94725fcc9/v0-unknown/A74.pdf",
+  pdfEntityId: "document:ibabs:gemeente:utrecht:14ecd885-f4d4-4dfc-b16a-6ff94725fcc9",
+  meetingId: "meeting:ibabs:gemeente:utrecht:4581f02b-2921-4364-b829-72e1c60a431e",
+  motion: {
+    name: "A74 Geen betaald parkeren op zondagochtend",
+    motion_type: "Amendementen",
+    status: "Amendement verworpen",
+    result: "verworpen",
+    tally: { against: 2, in_favour: 1 },
+    votes: [
+      { group_name: "Partij voor de Dieren", option: "tegen" },
+      { group_name: "GroenLinks-PvdA", option: "tegen" },
+      { group_name: "CDA", option: "voor" },
     ],
   },
 };
-
-/** A public Delft council document (Rekenkamer research proposal on parking policy), text shortened. */
-const DOC_SOURCE = {
-  "@id": "1731608",
-  "@type": "MediaObject",
-  name: "Onderzoeksvoorstel DRK- parkeerbeleid",
-  file_name: "Onderzoeksvoorstel DRK- parkeerbeleid.pdf",
-  url: "https://api.openraadsinformatie.nl/v1/resolve/api.notubiz.nl/document/14846776",
-  original_url: "https://api.notubiz.nl/document/14846776/1",
-  content_type: "application/pdf",
-  size_in_bytes: 109101,
-  last_discussed_at: "2024-11-27T20:00:00+01:00",
-  date_modified: "2024-11-22T09:57:30+01:00",
-  is_referenced_by: "1731603",
-};
-
-const MD_PAGES = [
-  "## Onderzoeksvoorstel Parkeerbeleid gemeente Delft\n\n### 1. Inleiding\n\nHet thema parkeren leeft in Nederlandse gemeenten. In het coalitieakkoord\n2022-2026 staat dat het autoluwe gebied wordt uitgebreid.",
-  "### 2. Doel van het onderzoek\n\nDe Rekenkamer wil de gemeenteraad inzicht bieden in het parkeerbeleid en de parkeernormen.",
-  "### 3. Planning\n\nHet onderzoek start in 2025; de gemeenteraad ontvangt het rapport na de zomer.",
-];
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 }
 
-function docResponse(source: Record<string, unknown>, id = "1731608") {
-  return { _index: "ori_delft_20250407054803", _type: "_doc", _id: id, _version: 1, found: true, _source: source };
-}
-
-function withPages(texts: string[], field: "md_text" | "text_pages" = "md_text") {
-  return field === "md_text"
-    ? { md_text: texts, text_pages: texts.map((_, i) => ({ page_number: i + 1 })) }
-    : { text_pages: texts.map((text, i) => ({ text, page_number: i + 1 })) };
-}
-
-interface Call {
-  url: URL;
-  method: string;
-  includes: string[];
-}
-
-/** Routes the index list, the organisation names and GET /<index>/_doc/<id>. */
-function mockOri(doc: (call: Call) => Response | Promise<Response>, aliases: () => Response = () => json(ALIASES)) {
-  const calls: Call[] = [];
+/** Answers GET /api/entities/<id> from `entities` (by decoded id); anything else is a 404. */
+function mockEntities(entities: Record<string, unknown>, status?: number) {
+  const calls: URL[] = [];
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
-      const url = new URL(String(input));
-      const call: Call = { url, method: init?.method ?? "GET", includes: (url.searchParams.get("_source_includes") ?? "").split(",").filter(Boolean) };
-      calls.push(call);
-      if (url.pathname.endsWith("/_aliases")) return aliases();
-      if (url.pathname.endsWith("/_search")) return json(ORGS);
-      return doc(call);
+    vi.fn(async (input: string | URL | Request) => {
+      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+      calls.push(url);
+      if (status) return json({ code: "x", error: "x" }, status);
+      const id = decodeURIComponent(url.pathname.replace(/^\/api\/entities\//, ""));
+      return id in entities ? json(entities[id]) : json({ code: "entity_not_found", error: "Niet gevonden" }, 404);
     }),
   );
-  const docCalls = () => calls.filter((c) => c.url.pathname.includes("/_doc/"));
-  return { calls, docCalls };
+  return calls;
 }
 
 beforeEach(() => {
@@ -95,350 +147,195 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("ori_document_get helpers", () => {
-  it("reads a page or a page range", () => {
-    expect(parsePagina("3")).toEqual({ from: 3, to: 3 });
-    expect(parsePagina(" 3 - 5 ")).toEqual({ from: 3, to: 5 });
-    expect(parsePagina(4)).toEqual({ from: 4, to: 4 });
-    expect(parsePagina("5-3")).toBeUndefined();
-    expect(parsePagina("0")).toBeUndefined();
-    expect(parsePagina("drie")).toBeUndefined();
+describe("passagesWithTerm", () => {
+  it("returns each paragraph with the term and its neighbours, merged when they touch", () => {
+    const found = passagesWithTerm(DOC_TEXT, "parkeernormering");
+    expect(found.hits).toBe(1);
+    expect(found.allWords).toBe(false);
+    expect(found.passages).toHaveLength(1);
+    expect(found.passages[0]).toContain("concurrerend parkeertarief");
+    expect(found.passages[0]).toContain("Nieuwe parkeernormering");
+    expect(found.passages[0]).toContain("Kadernota Parkeerbeleid");
+    expect(found.passages[0]).not.toContain("Inhoudsopgave");
   });
 
-  it("writes page lists as ranges", () => {
-    expect(pageRanges([1, 2, 3, 5, 7, 8])).toBe("1-3, 5, 7-8");
-    expect(pageRanges([])).toBe("");
-  });
-
-  it("cuts at max_chars and says where to continue", () => {
-    const pages = [{ page: 1, text: "a".repeat(50) }, { page: 2, text: "b".repeat(50) }, { page: 3, text: "c".repeat(50) }];
-    const out = assemblePages(pages, 100, true);
-    expect(out.text.length).toBe(100);
-    expect(out.pagesReturned).toEqual([1, 2]);
-    expect(out.truncated).toBe(true);
-    expect(out.lastPartial).toBe(true);
-    expect(out.nextPage).toBe(2);
-    expect(out.text.startsWith("--- pagina 1 ---\n")).toBe(true);
-  });
-
-  it("matches a term without case or accents, and through lost ligatures", () => {
-    const pages = [
-      { page: 1, text: "Het Coëfficiënt-besluit" },
-      { page: 2, text: "De warmtetransi�e en warmtene�en" },
-    ];
-    expect(pagesWithTerm(pages, "coefficient").pages.map((p) => p.page)).toEqual([1]);
-    const lig = pagesWithTerm(pages, "warmtetransitie");
-    expect(lig.pages.map((p) => p.page)).toEqual([2]);
-    expect(pagesWithTerm(pages, "warmtenetten").hits).toBe(1);
-    const words = pagesWithTerm(pages, "besluit coefficient");
-    expect(words.allWords).toBe(true);
-    expect(words.pages.map((p) => p.page)).toEqual([1]);
-    expect(pagesWithTerm(pages, "parkeren").pages).toEqual([]);
+  it("ignores case and accents, falls back to all words, and finds nothing for a missing term", () => {
+    expect(passagesWithTerm("Één Parkeerplaats.\n\nAnders.", "een parkeerplaats").hits).toBe(1);
+    // Every word, but in no one paragraph together.
+    expect(passagesWithTerm(DOC_TEXT, "parking digitalisering").passages).toHaveLength(0);
+    const loose = passagesWithTerm(DOC_TEXT, "Delft digitalisering");
+    expect(loose.allWords).toBe(true);
+    expect(loose.passages[0]).toContain("digitalisering");
+    expect(passagesWithTerm(DOC_TEXT, "stikstof")).toEqual({ passages: [], hits: 0, allWords: false });
   });
 });
 
 describe("OriSource.getDocument", () => {
-  it("returns md_text page by page with metadata, fetching only the needed fields", async () => {
-    const { docCalls } = mockOri(() => json(docResponse({ ...DOC_SOURCE, ...withPages(MD_PAGES) })));
+  it("returns a document's text with its metadata, from the entity endpoint", async () => {
+    const calls = mockEntities({ [DOC_ID]: DOCUMENT });
+    const out = await new OriSource(config).getDocument({ entity_id: DOC_ID });
 
-    const out = await new OriSource(config).getDocument({ index: "ori_delft", id: "1731608" });
-
-    const call = docCalls()[0];
-    expect(call.url.href.startsWith("https://api.openraadsinformatie.nl/v1/elastic/ori_delft/_doc/1731608")).toBe(true);
-    expect(call.includes).toContain("md_text");
-    expect(call.includes).toContain("text_pages.page_number");
-    expect(call.includes).not.toContain("text");
-    expect(call.includes).not.toContain("text_pages");
-    const item = out.item!;
-    expect(item.index).toBe("ori_delft");
-    expect(item.id).toBe("1731608");
-    expect(item.title).toBe("Onderzoeksvoorstel DRK- parkeerbeleid");
-    expect(item.organization).toBe("Delft");
-    expect(item.url).toBe(DOC_SOURCE.url);
-    expect(item.original_url).toBe(DOC_SOURCE.original_url);
-    expect(item.ori_record_url).toBe("https://api.openraadsinformatie.nl/v1/elastic/ori_delft/_doc/1731608");
-    expect(item.is_referenced_by).toBe("1731603");
-    expect(item.text_format).toBe("markdown");
-    expect(item.text_source).toBe("md_text");
-    expect(item.page_count).toBe(3);
-    expect(item.pages_returned).toBe("1-3");
-    expect(item.text_truncated).toBe(false);
-    expect(String(item.text)).toContain("--- pagina 2 ---\n### 2. Doel van het onderzoek");
-    expect(item.text_chars).toBe(String(item.text).length);
+    expect(calls[0].href).toBe("https://openraadsinformatie.nl/api/entities/document%3Anotubiz%3Agemeente%3Adelft%3A17299426");
+    expect(out.item).toMatchObject({
+      id: DOC_ID,
+      title: "Rapport Rekenkamer - Parkeerbeleid Delft",
+      type: "Document",
+      organization: "Delft",
+      organization_type: "gemeente",
+      source_system: "Notubiz",
+      publishedAt: "2026-09-08T17:30:00Z",
+      date_modified: "2026-09-29",
+      url: DOC_HREF,
+      download_url: DOC_HREF,
+      source_url: "https://api.notubiz.nl/document/17299426/1",
+      meeting_id: "meeting:notubiz:gemeente:delft:1424976",
+      text_available: true,
+      text: DOC_TEXT,
+      text_format: "markdown",
+      text_chars: DOC_TEXT.length,
+      text_total_chars: DOC_TEXT.length,
+      text_truncated: false,
+    });
+    expect(out.item?.next_offset).toBeUndefined();
     expect(out.access_note).toContain("automatische extractie");
   });
 
+  it("caps the text at max_chars and continues from next_offset", async () => {
+    mockEntities({ [DOC_ID]: DOCUMENT });
+    const source = new OriSource(config);
+    const first = await source.getDocument({ entity_id: DOC_ID, max_chars: 100 });
+    expect(first.item?.text).toBe(DOC_TEXT.slice(0, 100));
+    expect(first.item?.text_truncated).toBe(true);
+    expect(first.item?.next_offset).toBe(100);
+    expect(first.access_note).toContain("Lees verder met offset 100");
+
+    const second = await source.getDocument({ entity_id: DOC_ID, max_chars: 100_000, offset: 100 });
+    expect(second.item?.text).toBe(DOC_TEXT.slice(100));
+    expect(second.item?.offset).toBe(100);
+    expect(second.item?.text_truncated).toBe(false);
+  });
+
+  it("returns only the passages with a zoekterm, and reports pagina instead of applying it", async () => {
+    mockEntities({ [DOC_ID]: DOCUMENT });
+    const out = await new OriSource(config).getDocument({ entity_id: DOC_ID, zoekterm: "Parkeernormering", pagina: "3-5" });
+    expect(out.item?.zoekterm_hits).toBe(1);
+    expect(out.item?.zoekterm_passages).toBe(1);
+    expect(out.item?.zoekterm_match).toBe("letterlijk");
+    expect(String(out.item?.text)).toContain("Nieuwe parkeernormering");
+    expect(String(out.item?.text)).not.toContain("Inhoudsopgave");
+    expect(out.params.pagina).toBe("3-5");
+    expect(out.access_note).toContain("pagina '3-5' is niet toegepast");
+  });
+
+  it("lists a meeting's agenda, sub-items included, with its documents and motions", async () => {
+    mockEntities({ [MEETING.entityId]: MEETING });
+    const out = await new OriSource(config).getDocument({ entity_id: MEETING.entityId });
+    expect(out.item?.url).toBe(MEETING.sourceUrl);
+    expect(out.item?.agenda).toEqual([
+      { number: "1.", title: "Opening en mededelingen" },
+      { number: "4.", title: "Bespreekagenda" },
+      { number: "4.1", title: "Programmabegroting 2027-2030 (2640572)", documents: [{ id: "document:notubiz:gemeente:delft:17731017", name: "M 4.1.18 Motie Energiecoöperaties aan zet voor buurt-energiehubs - Volt, PRO" }] },
+    ]);
+    expect(out.item?.motions).toEqual([{ id: "motion:notubiz:gemeente:delft:1229856", name: "M 4.1.17 Motie Gemeentelijk initiatief voor een energy hub Volt (Verworpen)", result: "verworpen" }]);
+    expect(out.item?.recordings).toBe(1);
+    expect(out.item?.recordings_with_transcript).toBe(1);
+    expect(out.item?.text_available).toBe(false);
+    expect(out.access_note).toContain("3 agendapunten met 1 documenten");
+  });
+
+  it("gives a motion's outcome, votes per party and text", async () => {
+    mockEntities({ [MOTION.entityId]: MOTION });
+    const out = await new OriSource(config).getDocument({ entity_id: MOTION.entityId });
+    expect(out.item?.motion).toEqual({
+      name: "A74 Geen betaald parkeren op zondagochtend",
+      motion_type: "Amendementen",
+      status: "Amendement verworpen",
+      result: "verworpen",
+      tally: { against: 2, in_favour: 1 },
+      votes: 3,
+      votes_by_party: { "Partij voor de Dieren": { voor: 0, tegen: 1 }, "GroenLinks-PvdA": { voor: 0, tegen: 1 }, CDA: { voor: 1, tegen: 0 } },
+    });
+    expect(out.item?.text_entity_id).toBe(MOTION.pdfEntityId);
+    expect(out.item?.text_available).toBe(true);
+    expect(String(out.item?.text)).toContain("Geen betaald parkeren op zondagochtend");
+  });
+
+  it("says when ORI extracted no text from a document", async () => {
+    mockEntities({ [DOC_ID]: { ...DOCUMENT, markdownText: "" } });
+    const out = await new OriSource(config).getDocument({ entity_id: DOC_ID });
+    expect(out.item?.text_available).toBe(false);
+    expect(out.item?.text_unavailable_reason).toBe("no_extracted_text");
+    expect(out.access_note).toContain(DOC_HREF);
+  });
+
+  it("tells an unknown entity from a removed one", async () => {
+    mockEntities({});
+    const unknown = await new OriSource(config).getDocument({ entity_id: "document:notubiz:gemeente:delft:1" });
+    expect(unknown.item).toBeUndefined();
+    expect(unknown.not_found).toBe("entity");
+    expect(unknown.access_note).toContain("HTTP 404");
+
+    mockEntities({}, 410);
+    const removed = await new OriSource(config).getDocument({ entity_id: "document:ibabs:gemeente:harderwijk:abc" });
+    expect(removed.not_found).toBe("removed");
+    expect(removed.access_note).toContain("verwijderd");
+  });
+
+  it("refuses an id that is not an entity id, without a request", async () => {
+    const calls = mockEntities({});
+    await expect(new OriSource(config).getDocument({ entity_id: "1731608" })).rejects.toThrow("geen ORI-entity-id");
+    await expect(new OriSource(config).getDocument({ entity_id: "document:../../admin" })).rejects.toThrow("geen ORI-entity-id");
+    expect(calls).toHaveLength(0);
+  });
+
   it("keeps a document's text out of the shared HTTP cache", async () => {
-    const { docCalls } = mockOri(() => json(docResponse({ ...DOC_SOURCE, ...withPages(MD_PAGES) })));
-    const ori = new OriSource(config);
-    await ori.getDocument({ index: "ori_delft", id: "1731608" });
-    const before = getHttpCacheStats().bytes;
-    await ori.getDocument({ index: "ori_delft", id: "1731608", pagina: "2" });
-
-    // Fetched again, never served (and kept, megabytes at a time) from the response cache.
-    expect(docCalls()).toHaveLength(2);
-    expect(getHttpCacheStats().bytes).toBe(before);
-  });
-
-  it("states truncation and gives the page range to continue with", async () => {
-    mockOri(() => json(docResponse({ ...DOC_SOURCE, ...withPages(MD_PAGES) })));
-
-    const out = await new OriSource(config).getDocument({ index: "ori_delft", id: "1731608", max_chars: 260 });
-
-    const item = out.item!;
-    expect(item.text_truncated).toBe(true);
-    expect(String(item.text).length).toBe(260);
-    expect(item.pages_returned).toBe("1-2");
-    expect(item.next_pagina).toBe("2-3");
-    expect(out.access_note).toContain("Tekst afgekapt op 260 van");
-    expect(out.access_note).toContain("pagina '2-3'");
-  });
-
-  it("does not send a reader back to a page that alone is longer than max_chars", async () => {
-    mockOri(() => json(docResponse({ ...DOC_SOURCE, ...withPages(MD_PAGES) })));
-
-    const out = await new OriSource(config).getDocument({ index: "ori_delft", id: "1731608", max_chars: 40 });
-
-    expect(out.item!.pages_returned).toBe("1");
-    expect(out.item!.next_pagina).toBe("2-3");
-    expect(out.access_note).toContain("Pagina 1 alleen is al langer dan max_chars");
-  });
-
-  it("reads a page range, and says when a page does not exist", async () => {
-    mockOri(() => json(docResponse({ ...DOC_SOURCE, ...withPages(MD_PAGES) })));
-    const ori = new OriSource(config);
-
-    const two = await ori.getDocument({ index: "ori_delft", id: "1731608", pagina: "2-3" });
-    expect(two.item!.pages_returned).toBe("2-3");
-    expect(String(two.item!.text)).not.toContain("Inleiding");
-
-    const none = await ori.getDocument({ index: "ori_delft", id: "1731608", pagina: 9 });
-    expect(none.item!.text).toBe("");
-    expect(none.item!.pages_returned).toBe("");
-    expect(none.access_note).toContain("Pagina 9 bestaat niet: het document heeft 3 pagina's");
-  });
-
-  it("returns only the pages that hold the zoekterm, with their page numbers", async () => {
-    mockOri(() => json(docResponse({ ...DOC_SOURCE, ...withPages(MD_PAGES) })));
-    const ori = new OriSource(config);
-
-    const out = await ori.getDocument({ index: "ori_delft", id: "1731608", zoekterm: "Gemeenteraad" });
-    expect(out.item!.zoekterm_pages).toBe("2-3");
-    expect(out.item!.zoekterm_hits).toBe(2);
-    expect(out.item!.pages_returned).toBe("2-3");
-    expect(String(out.item!.text)).not.toContain("Inleiding");
-    expect(out.access_note).toContain("'Gemeenteraad' komt 2 keer voor, op 2 van de 3 doorzochte pagina's");
-
-    const missing = await ori.getDocument({ index: "ori_delft", id: "1731608", zoekterm: "fietsenstalling" });
-    expect(missing.item!.zoekterm_pages).toBe("");
-    expect(missing.item!.text).toBe("");
-    expect(missing.access_note).toContain("'fietsenstalling' komt niet voor in de tekst");
-  });
-
-  it("falls back to the page texts when a document has no md_text", async () => {
-    const { docCalls } = mockOri((call) =>
-      call.includes.includes("md_text")
-        ? json(docResponse({ ...DOC_SOURCE, text_pages: [{ page_number: 1 }, { page_number: 2 }] }))
-        : json(docResponse(withPages(["Besluit van de raad.", "Ondertekening."], "text_pages"))),
-    );
-
-    const out = await new OriSource(config).getDocument({ index: "ori_delft", id: "1731608" });
-
-    expect(docCalls()[1].includes).toEqual(["text_pages", "text"]);
-    expect(out.item!.text_source).toBe("text_pages");
-    expect(out.item!.text_format).toBe("text");
-    expect(out.item!.text).toBe("--- pagina 1 ---\nBesluit van de raad.\n\n--- pagina 2 ---\nOndertekening.");
-  });
-
-  it("names pages without text instead of returning empty blocks", async () => {
-    mockOri(() => json(docResponse({ ...DOC_SOURCE, ...withPages(["Aanhef.", "", " \n", "Ondertekening."]) })));
-
-    const out = await new OriSource(config).getDocument({ index: "ori_delft", id: "1731608" });
-
-    expect(out.item!.pages_without_text).toBe("2-3");
-    expect(out.item!.pages_returned).toBe("1, 4");
-    expect(out.access_note).toContain("Pagina 2-3 hebben geen tekst in ORI");
-  });
-
-  it("fills a page md_text left empty from ORI's plain page text", async () => {
-    const { docCalls } = mockOri((call) =>
-      call.includes.includes("md_text")
-        ? json(docResponse({ ...DOC_SOURCE, ...withPages(["", "Aanhef.", ""]) }))
-        : json(docResponse(withPages(["Onderzoeksvoorstel\nNovember 2024", "Aanhef.", ""], "text_pages"))),
-    );
-
-    const out = await new OriSource(config).getDocument({ index: "ori_delft", id: "1731608" });
-
-    expect(docCalls()[1].includes).toEqual(["text_pages"]);
-    expect(out.item!.pages_plain_text).toBe("1");
-    expect(out.item!.pages_without_text).toBe("3");
-    expect(out.item!.text).toBe("--- pagina 1 ---\nOnderzoeksvoorstel\nNovember 2024\n\n--- pagina 2 ---\nAanhef.");
-    expect(out.access_note).toContain("Pagina 1 staat hier als platte tekst");
-  });
-
-  it("does not call an empty md_text page empty when the plain text fetch failed", async () => {
-    mockOri((call) =>
-      call.includes.includes("md_text") ? json(docResponse({ ...DOC_SOURCE, ...withPages(["", "Aanhef."]) })) : json({ error: "down" }, 503),
-    );
-
-    const out = await new OriSource(config).getDocument({ index: "ori_delft", id: "1731608" });
-
-    expect(out.item!.pages_without_text).toBe("1");
-    expect(out.access_note).toContain("dit zegt niet dat er geen tekst is");
-    expect(out.access_note).not.toContain("die inhoud staat alleen in het bestand");
-  });
-
-  it("numbers md_text pages past the 100 pages text_pages covers", async () => {
-    const md = Array.from({ length: 102 }, (_, i) => `Tekst van pagina ${i + 1}.`);
-    mockOri(() => json(docResponse({ ...DOC_SOURCE, md_text: md, text_pages: md.slice(0, 100).map((_, i) => ({ page_number: i + 1 })) })));
-
-    const out = await new OriSource(config).getDocument({ index: "ori_delft", id: "1731608", pagina: "101-102" });
-
-    expect(out.item!.page_count).toBe(102);
-    expect(out.item!.text).toBe("--- pagina 101 ---\nTekst van pagina 101.\n\n--- pagina 102 ---\nTekst van pagina 102.");
-    expect(out.access_note).not.toContain("geen paginanummers");
-  });
-
-  it("says plainly that ORI extracted no text, and links the file", async () => {
-    mockOri(() => json(docResponse({ ...DOC_SOURCE, md_text: ["", ""], text_pages: [{ page_number: 1 }, { page_number: 2 }] })));
-
-    const out = await new OriSource(config).getDocument({ index: "ori_delft", id: "1731608" });
-
-    expect(out.item!.text_available).toBe(false);
-    expect(out.item!.text_unavailable_reason).toBe("no_extracted_text");
-    expect(out.item!.text).toBeUndefined();
-    expect(out.item!.page_count).toBe(2);
-    expect(out.access_note).toContain("geen tekst gehaald");
-    expect(out.access_note).toContain(DOC_SOURCE.url);
-  });
-
-  it("does not call a failed plain-text fetch 'no text'", async () => {
-    mockOri((call) => (call.includes.includes("md_text") ? json(docResponse({ ...DOC_SOURCE })) : json({ error: "bad request" }, 400)));
-
-    const out = await new OriSource(config).getDocument({ index: "ori_delft", id: "1731608" });
-
-    expect(out.item!.text_unavailable_reason).toBe("text_fetch_failed");
-    expect(out.access_note).toContain("dit zegt niet dat er geen tekst is");
-  });
-
-  it("returns the record without text when the text is past the response cap", async () => {
-    const { docCalls } = mockOri((call) =>
-      call.includes.includes("md_text")
-        ? new Response(`{"_source":{"md_text":["${"x".repeat(12 * 1024 * 1024 + 10)}"]}}`, { status: 200 })
-        : json(docResponse({ ...DOC_SOURCE, text_pages: [{ page_number: 1 }] })),
-    );
-
-    const out = await new OriSource(config).getDocument({ index: "ori_delft", id: "1731608" });
-
-    expect(docCalls().some((c) => !c.includes.includes("md_text"))).toBe(true);
-    expect(out.item!.text_unavailable_reason).toBe("text_too_large");
-    expect(out.item!.url).toBe(DOC_SOURCE.url);
-    expect(out.access_note).toContain("te groot");
-  });
-
-  it("explains that an agenda item has no text of its own and points to its documents", async () => {
-    mockOri(() =>
-      json(
-        docResponse(
-          { "@id": "1731603", "@type": "AgendaItem", name: "Delftse Rekenkamer", last_discussed_at: "2024-11-27T20:00:00+01:00", attachment: ["1731604", "1731608"] },
-          "1731603",
-        ),
-      ),
-    );
-
-    const out = await new OriSource(config).getDocument({ index: "ori_delft", id: "1731603" });
-
-    expect(out.item!.text_unavailable_reason).toBe("not_a_document");
-    expect(out.item!.attachment_ids).toEqual(["1731604", "1731608"]);
-    expect(out.access_note).toContain("agendapunt, geen document");
-    expect(out.access_note).toContain("attachment_ids");
-  });
-
-  it("tells an unknown id from an unknown index", async () => {
-    mockOri(() => json({ _index: "ori_delft_20250407054803", _type: "_doc", _id: "999", found: false }, 404));
-    const ori = new OriSource(config);
-
-    const id = await ori.getDocument({ index: "ori_delft", id: "999" });
-    expect(id.item).toBeUndefined();
-    expect(id.not_found).toBe("id");
-    expect(id.access_note).toContain("ORI heeft geen record '999' in Delft (ori_delft)");
-
-    const index = await ori.getDocument({ index: "ori_den-haag", id: "1" });
-    expect(index.not_found).toBe("index");
-    expect(index.access_note).toContain("Bedoeld is waarschijnlijk 'ori_den_haag' (Den Haag)");
-
-    const copy = await ori.getDocument({ index: "ori_heemskerk", id: "5" });
-    expect(copy.access_note).toContain("ori_heemskerk_20250506181303");
-  });
-
-  it("does not guess which part was wrong without the index list", async () => {
-    mockOri(
-      () => json({ error: { type: "index_not_found_exception" }, status: 404 }, 404),
-      () => json({ error: "down" }, 500),
-    );
-
-    const out = await new OriSource(config).getDocument({ index: "ori_delft", id: "1" });
-
-    expect(out.not_found).toBe("index_or_id");
-    expect(out.access_note).toContain("de index of het id bestaat niet");
+    mockEntities({ [DOC_ID]: DOCUMENT });
+    await new OriSource(config).getDocument({ entity_id: DOC_ID });
+    expect(getHttpCacheStats().entries).toBe(0);
   });
 });
 
 describe("ori_document_get tool", () => {
-  async function client() {
+  async function callRaw(args: Record<string, unknown>): Promise<{ isError?: boolean; content: Array<{ text: string }> }> {
     const server = createServer();
-    const [a, b] = InMemoryTransport.createLinkedPair();
-    await server.connect(a);
-    const c = new Client({ name: "test", version: "1" });
-    await c.connect(b);
-    return c;
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "ori-test", version: "1.0.0" });
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    try {
+      return (await client.callTool({ name: "ori_document_get", arguments: args })) as { isError?: boolean; content: Array<{ text: string }> };
+    } finally {
+      await client.close();
+      await server.close();
+    }
   }
+  const call = async (args: Record<string, unknown>) => JSON.parse((await callRaw(args)).content[0].text) as Record<string, any>;
 
-  it("returns one record with the document link as canonical URL", async () => {
-    mockOri(() => json(docResponse({ ...DOC_SOURCE, ...withPages(MD_PAGES) })));
-    const c = await client();
-
-    const res = await c.callTool({ name: "ori_document_get", arguments: { index: "ori_delft", id: "1731608", pagina: "1" } });
-
-    const sc = res.structuredContent as { summary: string; records: Array<Record<string, any>>; provenance: Record<string, any> };
-    expect(sc.records).toHaveLength(1);
-    expect(sc.records[0].canonical_url).toBe(DOC_SOURCE.url);
-    expect(sc.records[0].data.pages_returned).toBe("1");
-    expect(sc.summary).toContain("pagina 1 van 3");
-    expect(sc.provenance.tool).toBe("ori_document_get");
-    expect(sc.provenance.query_params).toMatchObject({ index: "ori_delft", id: "1731608", pagina: "1" });
+  it("returns one record with the text and a summary of what came back", async () => {
+    mockEntities({ [DOC_ID]: DOCUMENT });
+    const payload = await call({ entity_id: DOC_ID, max_chars: 200 });
+    expect(payload.summary).toBe(`ORI document 'Rapport Rekenkamer - Parkeerbeleid Delft' (Delft) — 200 van ${DOC_TEXT.length} tekens (afgekapt)`);
+    expect(payload.records).toHaveLength(1);
+    expect(payload.records[0]).toMatchObject({ source_name: "ori", canonical_url: DOC_HREF, date: "2026-09-08T17:30:00Z" });
+    expect(payload.records[0].data.next_offset).toBe(200);
   });
 
-  it("rejects an index that is not an ORI index name, without a request", async () => {
-    const { calls } = mockOri(() => json({}));
-    const c = await client();
-
-    for (const index of ["../_cat/indices", "Delft", "ori_delft/_search"]) {
-      const res = await c.callTool({ name: "ori_document_get", arguments: { index, id: "1" } });
-      expect(res.isError).toBe(true);
-    }
-    expect(calls.filter((x) => x.url.pathname.includes("/_doc/"))).toHaveLength(0);
+  it("returns an empty result that says so for an unknown entity", async () => {
+    mockEntities({});
+    const payload = await call({ entity_id: "document:notubiz:gemeente:delft:1" });
+    expect(payload.records).toEqual([]);
+    expect(payload.summary).toBe("ORI-record document:notubiz:gemeente:delft:1 niet gevonden");
   });
 
-  it("rejects a page range that runs backwards or is out of bounds, without a request", async () => {
-    const { calls } = mockOri(() => json({}));
-    const c = await client();
-
-    for (const pagina of ["5-3", "0", 1_000_000]) {
-      const res = await c.callTool({ name: "ori_document_get", arguments: { index: "ori_delft", id: "1", pagina } });
-      expect(res.isError).toBe(true);
-    }
-    expect(calls.filter((x) => x.url.pathname.includes("/_doc/"))).toHaveLength(0);
+  it("rejects the old index and id arguments", async () => {
+    const result = await callRaw({ index: "ori_delft", id: "1731608" });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("entity_id");
   });
 
-  it("reports an ORI failure as an error, not as a missing document", async () => {
-    mockOri(() => json({ error: "down" }, 503));
-    const c = await client();
-
-    const res = await c.callTool({ name: "ori_document_get", arguments: { index: "ori_delft", id: "1731608" } });
-
-    const sc = res.structuredContent as Record<string, unknown>;
-    expect(sc.error).toBe("http_error");
-    expect(String(sc.suggestion)).toContain("zegt niet dat het document niet bestaat");
+  it("returns an error with a suggestion, not an empty result, when ORI fails", async () => {
+    mockEntities({}, 500);
+    const payload = await call({ entity_id: DOC_ID });
+    expect(payload.error).toBe("http_error");
+    expect(payload.suggestion).toContain("dit zegt niet dat het document niet bestaat");
   });
 });

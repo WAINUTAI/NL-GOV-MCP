@@ -96,12 +96,14 @@ export function mapSourceError(
       });
     }
 
+    // A rate limit or open circuit carries the source's own explanation when it has one
+    // (e.g. that a 429 is the limit of its API key, not an outage): see SourceRequestError.hint.
     if (error.code === "rate_limited") {
       return errorResponse({
         error: "rate_limited",
-        message: `${sourceLabel} rate limit reached`,
+        message: `${sourceLabel} rate limit reached${error.hint ? `: ${error.hint}` : ""}`,
         retry_after: error.retryAfter,
-        suggestion: "Try again later or narrow your query",
+        suggestion: error.suggestion ?? "Try again later or narrow your query",
         details: { endpoint: error.endpoint, status: error.status },
       });
     }
@@ -120,9 +122,9 @@ export function mapSourceError(
     if (error.code === "circuit_open") {
       return errorResponse({
         error: "circuit_open",
-        message: `${sourceLabel} is temporarily unavailable (circuit open)`,
+        message: `${sourceLabel} is temporarily unavailable (circuit open)${error.hint ? `: ${error.hint}` : ""}`,
         retry_after: error.retryAfter,
-        suggestion: "Try again after cooldown or narrow the query",
+        suggestion: error.suggestion ?? "Try again after cooldown or narrow the query",
         details: { endpoint: error.endpoint, status: error.status },
       });
     }

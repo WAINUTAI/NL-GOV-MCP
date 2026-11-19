@@ -1,5 +1,5 @@
 import type { AppConfig } from "../types.js";
-import { SourceRequestError, getJson } from "../utils/http.js";
+import { type RequestOptions, SourceRequestError, getJson } from "../utils/http.js";
 import { InvalidInputError } from "../utils/response.js";
 
 function normalize(value: unknown): string {
@@ -71,11 +71,65 @@ function pathSegment(value: string, name: string): string {
   return encodeURIComponent(value);
 }
 
+const KNMI_KEY_SUGGESTION =
+  "Vraag een eigen gratis API-sleutel aan (een 'registered' key) op https://developer.dataplatform.knmi.nl/open-data-api en zet die in KNMI_API_KEY; probeer het anders later opnieuw.";
+const KNMI_SHARED_KEY_NOTE =
+  "De anonieme sleutel die KNMI openbaar publiceert, wordt door iedereen gedeeld en zit daardoor snel op zijn limiet; een eigen gratis sleutel lost dat op.";
+
+/** When KNMI last answered 429 and when it last answered fine (epoch ms); per process, as the circuit breaker. */
+let lastKeyLimitAt = 0;
+let lastSuccessAt = 0;
+
+/**
+ * A KNMI rate limit or open circuit with the explanation a user needs: a 429 is the
+ * limit of the API key, mostly the shared anonymous one, not an outage of KNMI. The
+ * circuit that a run of 429s opens (every KNMI tool, for the cooldown) is explained
+ * the same way when a 429 came after the last success. Other errors pass unchanged.
+ */
+export function explainKnmiError(error: unknown): unknown {
+  if (!(error instanceof SourceRequestError)) return error;
+  const keyLimit = error.code === "rate_limited" && error.status === 429;
+  if (keyLimit) lastKeyLimitAt = Date.now();
+  if (!keyLimit && error.code !== "circuit_open") return error;
+
+  const hint = keyLimit
+    ? `de KNMI-limiet voor deze API-sleutel (KNMI_API_KEY) is bereikt (HTTP 429); KNMI zelf werkt. ${KNMI_SHARED_KEY_NOTE}`
+    : lastKeyLimitAt > lastSuccessAt
+      ? `na herhaalde HTTP 429-antwoorden gaan er even geen KNMI-aanvragen uit. De KNMI-limiet voor deze API-sleutel (KNMI_API_KEY) is bereikt; KNMI zelf werkt. ${KNMI_SHARED_KEY_NOTE}`
+      : `na herhaalde fouten gaan er even geen KNMI-aanvragen uit. Was dat HTTP 429, dan is de KNMI-limiet voor deze API-sleutel (KNMI_API_KEY) bereikt. ${KNMI_SHARED_KEY_NOTE}`;
+  return new SourceRequestError({
+    message: error.message,
+    endpoint: error.endpoint,
+    code: error.code,
+    status: error.status,
+    retryAfter: error.retryAfter,
+    hint,
+    suggestion: KNMI_KEY_SUGGESTION,
+  });
+}
+
+/** Forgets the remembered 429; for test isolation. */
+export function resetKnmiKeyLimitState(): void {
+  lastKeyLimitAt = 0;
+  lastSuccessAt = 0;
+}
+
 export class KnmiSource {
   constructor(private readonly config: AppConfig, private readonly apiKey: string) {}
 
   private headers() {
     return { Authorization: this.apiKey };
+  }
+
+  /** getJson to KNMI, with a rate limit or open circuit explained (see explainKnmiError). */
+  private async get<T>(endpoint: string, options: RequestOptions) {
+    try {
+      const out = await getJson<T>(endpoint, options);
+      lastSuccessAt = Date.now();
+      return out;
+    } catch (error) {
+      throw explainKnmiError(error);
+    }
   }
 
   /**
@@ -124,7 +178,7 @@ export class KnmiSource {
     const endpoint = `${this.config.endpoints.knmi}/datasets/${pathSegment(datasetName, "datasetName")}/versions/${pathSegment(version, "datasetVersion")}/files`;
     // Newest first: without orderBy/sorting the API lists by filename ascending, i.e. the oldest files.
     const params = { maxKeys: String(top), orderBy: "created", sorting: "desc" };
-    const { data, meta } = await getJson<Record<string, unknown>>(endpoint, {
+    const { data, meta } = await this.get<Record<string, unknown>>(endpoint, {
       query: params,
       headers: this.headers(),
     });
@@ -134,7 +188,7 @@ export class KnmiSource {
 
   async fileDownloadUrl(datasetName: string, datasetVersion: string, filename: string) {
     const endpoint = `${this.config.endpoints.knmi}/datasets/${pathSegment(datasetName, "datasetName")}/versions/${pathSegment(datasetVersion, "datasetVersion")}/files/${pathSegment(filename, "filename")}/url`;
-    const { data, meta } = await getJson<Record<string, unknown>>(endpoint, {
+    const { data, meta } = await this.get<Record<string, unknown>>(endpoint, {
       headers: this.headers(),
     });
 

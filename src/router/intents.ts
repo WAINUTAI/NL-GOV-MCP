@@ -1393,7 +1393,7 @@ export function detectDsoIntent(question: string, maxChars = DSO_QUESTION_MAX_CH
 
 /**
  * Keyword terms as a query for the sources that read quoted phrases: ORI
- * (Elasticsearch query_string), Tweede Kamer (parseTkQuery matches a quoted
+ * (a quoted phrase in its search), Tweede Kamer (parseTkQuery matches a quoted
  * term as a whole phrase) and Officiële Bekendmakingen (freeTextCqlPlan keeps
  * a quoted phrase). Multi-word terms (names, quoted phrases, "open data
  * portaal") become phrases; unquoted, each source made every word a term of
@@ -1409,7 +1409,7 @@ export function toPhraseQuery(terms: string[], loose: ReadonlySet<string> = new 
   return terms.map((t) => (t.includes(" ") && !loose.has(t) ? `"${t.replace(/"/g, "")}"` : t)).join(" ");
 }
 
-/** Keyword terms as an Elasticsearch query_string for ORI, see {@link toPhraseQuery}. */
+/** Keyword terms as an ORI query (words ANDed, "phrases"), see {@link toPhraseQuery}. */
 export function toOriQuery(terms: string[]): string {
   return toPhraseQuery(terms);
 }

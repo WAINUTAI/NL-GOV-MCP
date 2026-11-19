@@ -38,31 +38,16 @@ let requests: Array<{ upstream: Upstream | "other"; text: string; url: URL; body
 /** Requests to one upstream, as decoded text (URL plus any body). */
 const sent = (upstream: Upstream) => requests.filter((r) => r.upstream === upstream).map((r) => r.text);
 
-/** One ORI search as OriSource sends it: the index path it runs on and its query string. */
-type OriSearch = { path: string; query: string };
+/** One ORI search as OriSource sends it: the organisation (source key, "" for all) and its query. */
+type OriSearch = { organization: string; query: string };
 
-/** The query_string (or simple_query_string) of an ORI request body, wherever it sits in the query. */
-function oriQueryString(node: unknown): string | undefined {
-  if (!node || typeof node !== "object") return undefined;
-  const obj = node as Record<string, unknown>;
-  for (const key of ["query_string", "simple_query_string"]) {
-    const query = (obj[key] as { query?: unknown } | undefined)?.query;
-    if (typeof query === "string") return query;
-  }
-  for (const value of Object.values(obj)) {
-    const found = oriQueryString(value);
-    if (found !== undefined) return found;
-  }
-  return undefined;
-}
-
-/** The ORI searches sent, without the index list, name and aggregation requests around them. */
+/** The ORI searches sent (GET /api/search), without the organisation-list requests around them. */
 const oriSearches = (): OriSearch[] =>
-  requests.flatMap((r) => {
-    if (r.upstream !== "ori" || !r.body) return [];
-    const query = oriQueryString((JSON.parse(r.body) as { query?: unknown }).query);
-    return query === undefined ? [] : [{ path: r.url.pathname, query }];
-  });
+  requests.flatMap((r) =>
+    r.upstream === "ori" && r.url.pathname === "/api/search"
+      ? [{ organization: r.url.searchParams.get("organization") ?? "", query: r.url.searchParams.get("query") ?? "" }]
+      : [],
+  );
 
 /** Tweede Kamer topic terms of an OData request: each term's plain contains() on Onderwerp, not its word-boundary spellings. */
 const tkTopicTerms = (text: string): string[] =>
@@ -157,57 +142,43 @@ function rssXml(titles: string[]): string {
   return `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Nieuws</title>${items}</channel></rss>`;
 }
 
-/** ORI's indices: concrete index, its stable alias, and the name and kind in its Organization record. */
-const ORI_INDICES = [
-  { index: "ori_utrecht_20250401000000", alias: "ori_utrecht", name: "Gemeente Utrecht", classification: "Municipality" },
-  { index: "ori_den_haag_20250401000000", alias: "ori_den_haag", name: "Gemeente Den Haag", classification: "Municipality" },
-  { index: "osi_provincie-utrecht_20250401000000", alias: "osi_provincie-utrecht", name: "Provincie Utrecht", classification: "Province" },
+/** ORI's organisations (GET /api/sources) as the live list has them. */
+const ORI_SOURCES = [
+  { key: "utrecht", label: "Utrecht", supplier: "ibabs", organizationType: "gemeente", implemented: true },
+  { key: "den_haag", label: "Den Haag", supplier: "notubiz", organizationType: "gemeente", implemented: true },
+  { key: "provincie-utrecht", label: "Provincie Utrecht", supplier: "gemeenteoplossingen", organizationType: "provincie", implemented: true },
 ];
-const UTRECHT_INDEX = ORI_INDICES[0].index;
-const DEN_HAAG_INDEX = ORI_INDICES[1].index;
+const UTRECHT_INDEX = "utrecht";
+const DEN_HAAG_INDEX = "den_haag";
 
 /**
- * Open Raadsinformatie as OriSource talks to it: the index list (GET
- * /_aliases) and the Organization records that name the indices, which a
- * municipality is resolved against; aggregations (the newest meeting); and
- * searches, answered by `hits`. Every search reports the shards it ran on, as
- * Elasticsearch does: none would mean the index does not exist. `total` is
- * the hit count ORI reports, by default the hits returned.
+ * Open Raadsinformatie (OpenBesluitvorming) as OriSource talks to it: the
+ * organisation list a municipality is resolved against, and searches,
+ * answered by `hits` (each with the source key it comes from). `total` is
+ * the totalCount ORI reports, by default the hits returned.
  */
 function oriUpstream(hits: (search: OriSearch) => Array<{ index: string; title: string }> = () => [], total?: number): Route {
-  const shards = { total: 1, successful: 1, skipped: 0, failed: 0 };
-  return (url, body) => {
-    if (url.pathname.endsWith("/_aliases")) {
-      return jsonResponse(Object.fromEntries(ORI_INDICES.map((o) => [o.index, { aliases: { [o.alias]: {} } }])));
-    }
-    if (body?.includes('"Organization"')) {
-      return jsonResponse({
-        _shards: shards,
-        hits: {
-          total: { value: ORI_INDICES.length, relation: "eq" },
-          hits: ORI_INDICES.map((o) => ({ _id: `org-${o.alias}`, _index: o.index, _source: { name: o.name, classification: o.classification } })),
-        },
-      });
-    }
-    const query = oriQueryString(body ? (JSON.parse(body) as { query?: unknown }).query : undefined);
-    const found = query === undefined ? [] : hits({ path: url.pathname, query });
+  return (url) => {
+    if (url.pathname === "/api/sources") return jsonResponse({ sources: ORI_SOURCES });
+    const found = url.pathname === "/api/search"
+      ? hits({ organization: url.searchParams.get("organization") ?? "", query: url.searchParams.get("query") ?? "" })
+      : [];
     return jsonResponse({
-      _shards: shards,
-      hits: {
-        total: { value: total ?? found.length, relation: "eq" },
-        hits: found.map((hit, i) => ({
-          _id: `ori-${i + 1}`,
-          _index: hit.index,
-          _source: {
-            "@type": "MediaObject",
-            name: hit.title,
-            last_discussed_at: `2026-09-0${i + 1}T10:00:00+02:00`,
-            url: `https://api.openraadsinformatie.nl/v1/resolve/ori-${i + 1}`,
-          },
-          highlight: { text: [`Passage uit ${hit.title}`] },
-        })),
-      },
-      ...(query === undefined ? { aggregations: {} } : {}),
+      results: found.map((hit, i) => ({
+        entityId: `document:ibabs:gemeente:${hit.index}:ori-${i + 1}`,
+        organization: hit.index,
+        entityType: "Document",
+        entityTypeLabel: "Document",
+        date: `${i + 1} september 2026`,
+        sortDate: `2026-09-0${i + 1}T08:00:00Z`,
+        title: hit.title,
+        summary: `Passage uit ${hit.title}`,
+        downloadUrl: `https://fsn1.your-objectstorage.com/woozi-dev/documents/ibabs/gemeente/${hit.index}/ori-${i + 1}/v0/document.pdf`,
+      })),
+      totalCount: total ?? found.length,
+      totalIsApproximate: false,
+      reachableCount: found.length,
+      hasMore: false,
     });
   };
 }
@@ -349,8 +320,8 @@ describe("nl_gov_ask organisation/policy routing", () => {
 
   it("routes a municipal policy question to that municipality's council records", async () => {
     mockUpstreams({
-      ori: oriUpstream(({ path }) =>
-        path.includes("ori_utrecht")
+      ori: oriUpstream(({ organization }) =>
+        organization === "utrecht"
           ? [
               { index: UTRECHT_INDEX, title: "Raadsbrief visie wijkgerichte zorg" },
               { index: UTRECHT_INDEX, title: "Rekenkamerrapport jeugdzorg" },
@@ -367,8 +338,8 @@ describe("nl_gov_ask organisation/policy routing", () => {
     expect(res.records[0].snippet).toBe("Passage uit Raadsbrief visie wijkgerichte zorg");
     const searches = oriSearches();
     expect(searches).toHaveLength(1);
-    // Utrecht's own council index, found in ORI's index list.
-    expect(searches[0].path).toContain("ori_utrecht");
+    // Utrecht's own council records, found in ORI's list of organisations.
+    expect(searches[0].organization).toBe("utrecht");
     expect(searches[0].query).toContain("ggz-beleid");
     expect(searches[0].query.toLowerCase()).not.toContain("gemeente utrecht");
     // Not the national news the Rijksoverheid route used to return for "beleid".
@@ -391,7 +362,7 @@ describe("nl_gov_ask organisation/policy routing", () => {
     expect(res.access_note).toContain("Open Raadsinformatie 0");
   });
 
-  it("says that ORI has no index for a municipality instead of reporting no results", async () => {
+  it("says that ORI has no source for a municipality instead of reporting no results", async () => {
     mockUpstreams({
       ori: oriUpstream(() => [{ index: DEN_HAAG_INDEX, title: "Motie GGZ-beleid" }]),
       ob: () => xmlResponse(sruXml([])),
@@ -403,11 +374,11 @@ describe("nl_gov_ask organisation/policy routing", () => {
 
     expect(res.verbose.fallbacks_used).toContain("ori:Wijdemeren:no_index");
     expect(res.verbose.fallbacks_used).not.toContain("ori:Wijdemeren:no_results");
-    // No council index was searched; the document search ran across all councils.
+    // No council was searched on its own; the document search ran across all councils.
     expect(oriSearches().length).toBeGreaterThan(0);
-    for (const search of oriSearches()) expect(search.path).toBe("/v1/elastic/_search");
+    for (const search of oriSearches()) expect(search.organization).toBe("");
     expect(res.summary).toMatch(/^Router: organisatie\/beleid/);
-    expect(res.access_note).toContain("ORI heeft geen index voor 'Wijdemeren', dus er is niet gezocht.");
+    expect(res.access_note).toContain("ORI heeft geen bron voor 'Wijdemeren', dus er is niet gezocht.");
   });
 
   it("searches ORI nationally, with names as phrases, for a question about municipalities", async () => {
@@ -425,8 +396,8 @@ describe("nl_gov_ask organisation/policy routing", () => {
     const searches = oriSearches();
     expect(searches).toHaveLength(1);
     expect(searches[0].query).toContain('"open data portaal"');
-    // Across all councils, not scoped to one index.
-    expect(searches[0].path).toBe("/v1/elastic/_search");
+    // Across all councils, not scoped to one organisation.
+    expect(searches[0].organization).toBe("");
     expect(sent("dov")).toHaveLength(0);
   });
 
@@ -1517,7 +1488,7 @@ describe("nl_gov_ask with several sources named in one question", () => {
   });
 
   it("keeps council document words in a municipality's council records", async () => {
-    mockUpstreams({ ori: oriUpstream(({ path }) => (path.includes("ori_utrecht") ? [{ index: UTRECHT_INDEX, title: "Motie parkeerbeleid binnenstad" }] : [])) });
+    mockUpstreams({ ori: oriUpstream(({ organization }) => (organization === "utrecht" ? [{ index: UTRECHT_INDEX, title: "Motie parkeerbeleid binnenstad" }] : [])) });
 
     const res = await ask({ question: "Welke moties over parkeerbeleid heeft de gemeenteraad van Utrecht aangenomen?", top: 5 });
 
@@ -1558,7 +1529,7 @@ describe("nl_gov_ask pagination within the records it fetched", () => {
   it("does the same for a municipality's council records", async () => {
     mockUpstreams({
       ori: oriUpstream(
-        ({ path }) => (path.includes("ori_utrecht") ? [{ index: UTRECHT_INDEX, title: "Parkeervisie" }, { index: UTRECHT_INDEX, title: "Raadsbrief parkeren" }] : []),
+        ({ organization }) => (organization === "utrecht" ? [{ index: UTRECHT_INDEX, title: "Parkeervisie" }, { index: UTRECHT_INDEX, title: "Raadsbrief parkeren" }] : []),
         2203,
       ),
     });
@@ -1593,14 +1564,14 @@ describe("nl_gov_ask national council search for a named municipality", () => {
       rijk: () => xmlResponse(rssXml([])),
     });
 
-    // Kampen has no ORI index in this fixture. As a loose word, "kampen" also
+    // Kampen has no ORI source in this fixture. As a loose word, "kampen" also
     // matched "kampen met" in other councils' papers.
     const res = await ask({ question: "Wat is het beleid voor afvalinzameling van de gemeente Kampen?", top: 5, verbose: true });
 
     expect(res.verbose.fallbacks_used).toContain("ori:Kampen:no_index");
     const searches = oriSearches();
     expect(searches).toHaveLength(1);
-    expect(searches[0].path).toBe("/v1/elastic/_search");
+    expect(searches[0].organization).toBe("");
     expect(searches[0].query).toBe('beleid afvalinzameling "gemeente kampen"');
     expect(res.access_note).toContain('met de gemeente als woordgroep ("gemeente kampen")');
   });

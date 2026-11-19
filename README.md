@@ -49,7 +49,7 @@ Examples:
 | Luchtmeetnet | Live air quality measurements per city/station (NO2, PM10, PM2.5, O3) |
 | Rijkswaterstaat | Water data catalog + real-time measurements |
 | NDW | Traffic discovery/metadata |
-| ORI | Open Raadsinformatie: council documents, agenda items, meetings and decisions of municipalities, provinces and water boards; the text of one document, page by page or only the pages with a term |
+| ORI | Open Raadsinformatie (the OpenBesluitvorming platform, `openraadsinformatie.nl/api`): council documents, meetings and motions of municipalities, provinces and water boards; the text of one document, or only the passages with a term; a meeting's agenda and a motion's votes |
 | NGR | National Geo Register (CSW metadata) |
 | Ruimtelijkeplannen.nl (Wro/Bro) | Vigerende, ontwerp en vervallen ruimtelijke plannen via PDOK WMS, met status- en gemeentefilter |
 | RIVM | Public-health discovery |
@@ -71,7 +71,7 @@ Examples:
 | NS Reisinformatie | Train travel advice, departures/arrivals and disruptions (requires `NS_API_KEY`) |
 | OVapi / NDOV | Realtime public-transport departures per stop + GTFS |
 | BRON verkeersongevallen | Registered road-traffic accidents with location & severity (Rijkswaterstaat WFS) |
-| DNB Statistics | Interest rates, mortgages, pensions, insurers, balance of payments (requires `DNB_API_KEY`) |
+| DNB Statistics | Interest rates, exchange rates, mortgages, savings, pensions, insurers, payments, balance of payments: a built-in catalogue of 88 datasets (searchable without key); data requires `DNB_API_KEY` |
 | NZa Zorgbeeld | Current waiting times for medical-specialist care per institution |
 | Register Overheidsorganisaties | All Dutch government organisations + TOOI identifiers, searchable by name or abbreviation (KOOP) |
 | TenderNed | Public procurement — tender notices, awards, market consultations, filterable by contracting authority; detail with CPV/NUTS codes, winners and award values, and PDF text |
@@ -312,14 +312,14 @@ Restart Claude Desktop after saving.
 | `NL_GOV_HTTP_MAX_CONCURRENT` | `50` | Most requests served at once in stateless mode (each takes about 15 MB while it runs); more get `503` with `Retry-After` |
 | `NL_GOV_HTTP_SOURCE_HEALTH` | `true` | `false` answers `GET /health/sources` with `404`; `/health` stays |
 | `NL_GOV_TIMEZONE` | `Europe/Amsterdam` | Default timezone used by `nl_gov_ask` for natural date parsing |
-| `KNMI_API_KEY` | — | Required for KNMI weather tools ([get a free token](https://developer.dataplatform.knmi.nl/open-data-api#token)) |
+| `KNMI_API_KEY` | — | Required for KNMI weather tools ([get a free token](https://developer.dataplatform.knmi.nl/open-data-api#token)). The anonymous key KNMI publishes is shared by everyone and soon hits its rate limit (429); a registered key of your own avoids that. |
 | `OVERHEID_API_KEY` | — | Required for API register tool ([request a key](https://apis.developer.overheid.nl/apis/key-aanvragen)) |
 | `BAG_API_KEY` | — | Required for authoritative per-address detail via `bag_address_detail` (Kadaster Individuele Bevragingen REST). Without it the tool returns Locatieserver-only (`data_kwaliteit: "lookup_only"`). ([request access](https://www.kadaster.nl/zakelijk/producten/adressen-en-gebouwen/bag-api-individuele-bevragingen)) |
 | `DSO_API_KEY` | — | Required for `dso_omgevingsdocumenten_search` and `dso_omgevingsdocument_tekst` (DSO Omgevingsdocumenten Presenteren API v8), and for the DSO route of `nl_gov_ask`. Without it, or with characters an HTTP header cannot hold (the key is then not sent), the tools return `not_configured` and `nl_gov_ask` routes Omgevingswet questions as before. ([request access](https://developer.omgevingswet.overheid.nl/formulieren/api-key-aanvragen-0/)) |
 | `NED_API_KEY` | — | Required for `ned_energie_search` (Nationaal Energie Dashboard). Without it the tool returns `not_configured`. ([request a free key](https://ned.nl/nl/api)) |
 | `EP_ONLINE_API_KEY` | — | Required for `ep_online_energielabel` (RVO EP-Online energielabels). Without it the tool returns `not_configured`. ([request access](https://www.ep-online.nl/)) |
 | `NS_API_KEY` | — | Required for `ns_reisinformatie` (NS Reisinformatie API). Subscribe to the **"Ns-App"** product (free external tier ~300 req/5 min) — NOT the deprecated "Public-Travel-Information" product. Without it the tool returns `not_configured`. ([get a free key](https://apiportal.ns.nl/)) |
-| `DNB_API_KEY` | — | Required for `dnb_statistics_search` (DNB Statistics API, gateway `api.dnb.nl`). Subscribe to the free **"Public"** product on the portal and generate the key (self-service). Without it the tool returns `not_configured`. ([get a free key](https://api.portal.dnb.nl)) |
+| `DNB_API_KEY` | — | Required for `dnb_statistics_search` (DNB Statistics API, gateway `api.dnb.nl`). Subscribe to the free **"Public"** product on the portal and generate the key (self-service). Without it the tool returns `not_configured` for data; its catalogue search (no `dataset`) works without a key. ([get a free key](https://api.portal.dnb.nl)) |
 | `GEHOORD_KEY` | — | Required for `gehoord_debatten_search`, `gehoord_debatten_list` and `gehoord_debat_get` (Gehoord.de debate transcripts), and for the Gehoord.de steps of `nl_gov_ask`. Sent as `Authorization: Bearer <key>`; the API allows 120 requests a minute. Keys are given on request by the maker of Gehoord.de. Without it the tools return `not_configured` and `nl_gov_ask` routes debate questions as before. ([gehoord.de](https://gehoord.de)) |
 | `LIDO_USERNAME` / `LIDO_PASSWORD` | — | Optional LiDO account for LiDO's non-public services, used by `lido_verwijzingen_lijst` (`get-links`). LiDO does not enforce it today, so the tool works without it. When both are set they are sent as HTTP Basic auth on `get-links` only. ([request via the LiDO feedback page](https://linkeddata.overheid.nl)) |
 | `MCP_TRANSPORT` | `stdio` | Transport mode: `stdio`, `sse`, or `streamable-http` (alternative to CLI flags) |
@@ -353,7 +353,7 @@ Node ≥ 22 prints an "experimental" warning for this flag; it works. Symptom to
 
 ### ORI council document text
 
-`ori_search` shows a short passage per record; `ori_document_get` reads the text of one document by the `data.index` and `data.id` of an `ori_search` record (or an `attachments[].id` in the same index). The text is ORI's own extraction, page by page (`--- pagina N ---`), as Markdown where ORI has it. `zoekterm` returns only the pages with the term (case and accents ignored), `pagina` (`3` or `"3-5"`) a page range, and `max_chars` (default 12,000, max 50,000) caps the text, with `next_pagina` to continue. Agenda items and meetings have no text of their own; their documents are in `attachment_ids`. A document ORI extracted no text from (a scan, audio) says so and links the file, which remains the source.
+ORI moved to the OpenBesluitvorming platform (`https://openraadsinformatie.nl/api/search` and `/api/entities/{id}`); the old Elasticsearch API at `api.openraadsinformatie.nl/v1/elastic` is gone. `ori_search` shows a short passage per record; every word must occur and "quotes" make a phrase (OR, NOT, -term and prefix* are taken out and reported). `ori_document_get` reads one record by the `entity_id` from an `ori_search` record (`data.id`). A document returns ORI's own extraction as Markdown, one text without page numbers; `zoekterm` returns only the passages with the term (case and accents ignored), and `max_chars` (default 12,000, max 50,000) caps the text, with `next_offset` to continue (`offset`). `pagina` is no longer applied and says so. A meeting returns its agenda with the documents per item and its motions; a motion its outcome and the votes per party. A document ORI extracted no text from (a scan) says so and links the file, which remains the source.
 
 ### Rechtspraak details
 

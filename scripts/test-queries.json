@@ -767,7 +767,7 @@
   },
   {
     "id": "dnb_statistics_search",
-    "description": "DNB statistics search (dataset path is version-stamped by DNB; refresh it from api.portal.dnb.nl if this 404s)",
+    "description": "DNB statistics search (dataset path is version-stamped by DNB; if this 404s, regenerate src/sources/dnb-catalog.ts with scripts/generate-dnb-catalog.mjs)",
     "tool": "dnb_statistics_search",
     "args": {
       "dataset": "statisticsdata/v2026061000/exchange-rates-of-the-euro-and-gold-price-day",
@@ -777,6 +777,29 @@
     "requireEnv": [
       "DNB_API_KEY"
     ]
+  },
+  {
+    "id": "dnb_statistics_search_slug",
+    "description": "DNB statistics: a bare catalogue slug (one of the endpoints added on 6 Nov 2026), newest first",
+    "tool": "dnb_statistics_search",
+    "args": {
+      "dataset": "top-25-largest-categories-of-domestic-spending-quarter",
+      "rows": 5
+    },
+    "minRecords": 1,
+    "requireEnv": [
+      "DNB_API_KEY"
+    ]
+  },
+  {
+    "id": "dnb_catalog_search",
+    "description": "DNB catalogue search without dataset (offline, no key): Dutch topic word",
+    "tool": "dnb_statistics_search",
+    "args": {
+      "query": "hypotheek",
+      "rows": 5
+    },
+    "minRecords": 1
   },
   {
     "id": "tenderned_search",

@@ -1,11 +1,59 @@
+import { X509Certificate } from "node:crypto";
+import tls from "node:tls";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  SECTIGO_DV_R36_INTERMEDIATE_PEM,
   VerkiezingsuitslagenSource,
   parseDutchNumber,
   parseVerkiezingenOverview,
 } from "../src/sources/verkiezingsuitslagen.js";
 import { clearHttpCache } from "../src/utils/connector-runtime.js";
 import { htmlResponse, jsonResponse, testConfig } from "./helpers/config.js";
+
+/*
+ * The databank's requests carry extraCa: once fetch refuses the site's incomplete
+ * chain they go over node:https with the missing intermediate (see fetchWithTimeout
+ * in src/utils/http.ts), and keep going that way. node:https.request is replaced
+ * here by one that answers from `kiesraad.route`, as the fetch stub does, and
+ * records the CA list of the agent each request went out with.
+ */
+const kiesraad = vi.hoisted(() => ({
+  route: (_url: string): Response => new Response("not found", { status: 404 }),
+  calls: [] as Array<{ url: string; ca: string[] }>,
+}));
+
+vi.mock("node:https", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:https")>();
+  const { EventEmitter } = await import("node:events");
+  const { Readable } = await import("node:stream");
+  const request = (
+    url: string,
+    options: { agent?: { options?: { ca?: string[] } } },
+    onResponse: (res: unknown) => void,
+  ) => {
+    const req = Object.assign(new EventEmitter(), {
+      end: () => {
+        kiesraad.calls.push({ url: String(url), ca: options.agent?.options?.ca ?? [] });
+        void (async () => {
+          const response = kiesraad.route(String(url));
+          const body = Buffer.from(await response.arrayBuffer());
+          const headers: Record<string, string> = {};
+          response.headers.forEach((value, name) => {
+            headers[name] = value;
+          });
+          const res = Object.assign(Readable.from([body], { objectMode: false }), {
+            statusCode: response.status,
+            headers,
+            rawHeaders: Object.entries(headers).flat(),
+          });
+          onResponse(res);
+        })().catch((error) => req.emit("error", error));
+      },
+    });
+    return req;
+  };
+  return { ...actual, default: { ...actual, request }, request };
+});
 
 const overviewHtml = `
 <div class="row">
@@ -79,7 +127,7 @@ const gemeentePayload = {
 };
 
 function stubKiesraad() {
-  const fetchMock = vi.fn(async (url: string) => {
+  const routeMock = vi.fn((url: string) => {
     if (url.endsWith("/verkiezingen")) return htmlResponse(overviewHtml);
     if (url.includes("/detailJson/TK20251029/745792")) return jsonResponse(gemeentePayload);
     if (url.includes("/detailJson/TK20251029/745612")) {
@@ -88,9 +136,43 @@ function stubKiesraad() {
     if (url.includes("/detailJson/")) return jsonResponse(nationalPayload);
     return new Response("not found", { status: 404 });
   });
+  kiesraad.route = routeMock;
+  kiesraad.calls = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => routeMock(url)));
+  return routeMock;
+}
+
+/** fetch as Node's refuses verkiezingsuitslagen.nl: the leaf's issuer is missing from the chain. */
+function incompleteChainFetch() {
+  const fetchMock = vi.fn(async () => {
+    const cause = Object.assign(new Error("unable to verify the first certificate"), { code: "UNABLE_TO_VERIFY_LEAF_SIGNATURE" });
+    throw new TypeError("fetch failed", { cause });
+  });
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
 }
+
+describe("the Sectigo DV R36 intermediate that verkiezingsuitslagen.nl leaves out", () => {
+  const intermediate = new X509Certificate(SECTIGO_DV_R36_INTERMEDIATE_PEM);
+
+  it("is the documented certificate", () => {
+    expect(intermediate.fingerprint256).toBe(
+      "8C:54:C3:34:B6:6B:A4:E4:26:77:2A:F4:A3:F9:13:6C:19:A1:AE:C7:29:FD:B2:8C:53:5C:07:A5:A4:EF:22:E0",
+    );
+    expect(intermediate.subject).toContain("CN=Sectigo Public Server Authentication CA DV R36");
+    expect(intermediate.ca).toBe(true);
+    expect(new Date(intermediate.validTo).toISOString()).toBe("2036-03-21T23:59:59.000Z");
+  });
+
+  it("is signed by a root in Node's own CA list (Sectigo Public Server Authentication Root R46)", () => {
+    const issuers = tls.rootCertificates
+      .map((pem) => new X509Certificate(pem))
+      .filter((root) => intermediate.checkIssued(root) && intermediate.verify(root.publicKey));
+    expect(issuers.map((root) => root.subject)).toEqual([
+      expect.stringContaining("CN=Sectigo Public Server Authentication Root R46"),
+    ]);
+  });
+});
 
 describe("parseDutchNumber", () => {
   it("parses Dutch thousands and decimal separators", () => {
@@ -130,11 +212,11 @@ describe("VerkiezingsuitslagenSource", () => {
   });
 
   it("returns the national result for an explicit code without listing elections", async () => {
-    const fetchMock = stubKiesraad();
+    const routeMock = stubKiesraad();
     const source = new VerkiezingsuitslagenSource(testConfig);
     const out = await source.uitslag({ verkiezing: "TK20251029" });
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(routeMock).toHaveBeenCalledTimes(1);
     expect(out.uitslag).toMatchObject({
       gebied: "Nederland",
       niveau: "land",
@@ -157,6 +239,25 @@ describe("VerkiezingsuitslagenSource", () => {
 
     expect(out.uitslag).toMatchObject({ gebied: "Aalsmeer", niveau: "gemeente", opkomstPercentage: 83.13 });
     expect(out.params.stemregioId).toBe("745792");
+  });
+
+  it("once fetch refuses the incomplete chain, sends every request with Node's CA list plus the missing intermediate", async () => {
+    stubKiesraad();
+    const fetchMock = incompleteChainFetch();
+    const out = await new VerkiezingsuitslagenSource(testConfig).uitslag({ verkiezing: "tweede kamer", gebied: "aalsmeer" });
+
+    expect(out.uitslag).toMatchObject({ gebied: "Aalsmeer", niveau: "gemeente" });
+    // fetch is tried once at most; from then on the origin goes over https at once.
+    expect(fetchMock.mock.calls.length).toBeLessThanOrEqual(1);
+    expect(kiesraad.calls.map((c) => new URL(c.url).pathname)).toEqual([
+      "/verkiezingen",
+      "/verkiezingen/detailJson/TK20251029",
+      "/verkiezingen/detailJson/TK20251029/745792",
+    ]);
+    for (const call of kiesraad.calls) {
+      expect(call.ca).toContain(SECTIGO_DV_R36_INTERMEDIATE_PEM);
+      expect(tls.rootCertificates.every((pem) => call.ca.includes(pem))).toBe(true);
+    }
   });
 
   it("matches a province name with diacritics", async () => {

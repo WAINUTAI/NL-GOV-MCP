@@ -47,7 +47,7 @@
 ## DUO
 - CKAN adapter on `https://onderwijsdata.duo.nl`
   - `datastore_search` (per-row) for `duo_schools` and `duo_exam_results` — every DUO resource is `datastore_active`, so rows are filterable server-side
-  - `package_search` (catalogue) for `duo_datasets_search`
+  - `package_search` (catalogue) for `duo_datasets_search`; when it fails with a CKAN "Search Error" (HTTP 409, a broken Solr core — DUO's since 18 Nov 2026: its Lucene 8 index does not load in Lucene 10), a 5xx or a time-out, the tool loads the catalogue with `package_list` + `package_show` (no Solr; cached 1 hour) and searches it locally. Only `package_list`, `package_show`, `package_search`, `group_list` and `datastore_search` are exposed: `current_package_list_with_resources`, `organization_*` and `tag_list` return the portal's HTML
   - `package_show` resolves the current resource id per dataset by resource name, so a DUO re-upload (which mints a new resource id) does not break the connector; the last known id is the fallback
 - Datasets used: `adressen_bo` (vestigingen po), `adressen_vo` (vestigingen vo), `adressen_mbo`, `adressen_ho` (instellingen), `03_voex-v1` (slagingspercentages per vestiging, schooljaren 2013–2017)
 - Filter semantics: `GEMEENTENAAM` / `PLAATSNAAM` / `POSTCODE` match exactly and are stored uppercase (input is uppercased for you); a school name goes through the datastore full-text `q`
@@ -65,6 +65,7 @@
 - File lists: `/datasets/{name}/versions/{version}/files` with `orderBy=created&sorting=desc` (newest first; without them the API lists by filename, oldest first)
 - Observations: `10-minute-in-situ-meteorological-observations` v1.0; `Actuele10mindataKNMIstations` v2 has had no new files since 2025-10-02
 - Warnings and earthquakes try dataset candidates in turn; only a 404 moves on, any other failure (e.g. 429) is an error, never 0 files
+- A 429 is the limit of the API key: the error says so, and that the anonymous key KNMI publishes is shared and soon at its limit, with a free registered key as the remedy. The open circuit that a run of 429s causes (every KNMI tool, 5 minutes) carries the same explanation.
 
 ## Ruimtelijkeplannen.nl (Wro/Bro)
 - WMS GetFeatureInfo on `https://service.pdok.nl/kadaster/ruimtelijke-plannen/wms/v1_0` (`plangebied` layer, EPSG:28992, keyless, CC-0)
@@ -222,7 +223,11 @@
 - **Gateway (API-calls)**: `https://api.dnb.nl` — bijv. `GET https://api.dnb.nl/statisticsdata/<versie>/<dataset-slug>`. LET OP: `api.portal.dnb.nl` is alleen de developer-portal-website (accounts + subscriptions); data-calls dáárheen geven 404 HTML.
 - **Auth**: KEY-VEREIST. Subscription key via HTTP-header `Ocp-Apim-Subscription-Key`. Gratis: maak een My DNB-account op https://api.portal.dnb.nl/, abonneer op het product **'Public'** en genereer de key op de productpagina (self-service, geen goedkeuring; rate limit 30 calls/min). Kopieer de primary key naar `DNB_API_KEY`.
 - **Data**: Engelstalige datasets o.a. rente, wisselkoersen, hypotheken, balansen pensioenfondsen/verzekeraars, betalingsbalans. Respons is `{ records: [...], lastReleaseDate, _metadata }`; per datapunt periode/waarde (+ dataset-specifieke velden zoals currency/typeOfRate).
-- **dataset-argument**: geef het pad `statisticsdata/<versie>/<dataset-slug>` (bijv. `statisticsdata/v2026061000/exchange-rates-of-the-euro-and-gold-price-day`), dat onder `https://api.dnb.nl` wordt gehangen, of een volledige URL op `https://api.dnb.nl/...`. Omdat elk verzoek de subscription key meedraagt, wordt elke andere URL (andere host, `http`, een poort of gebruikersnaam, een ander schema) zonder verzoek geweigerd met een `invalid_input`-fout. De dataset-slugs staan in de API-docs op het portaal (APIs → DNB Statistics API). De datapunt-parser is defensief (accepteert records/observations/data/value/results-containers en period/value/unit in diverse casings).
+- **Catalogus**: de lijst met datasets staat op het portaal achter een login. `src/sources/dnb-catalog.ts` is daarom gegenereerd uit de officiële OpenAPI 3-definitie (versie `v2026061000`, 88 datasets: slug, titel, korte beschrijving, eenheid, dimensievelden, deprecated-vlag). Vernieuwen: download de definitie op het portaal (APIs → DNB Statistics API → API definition, OpenAPI v3 JSON) en draai `node scripts/generate-dnb-catalog.mjs <pad/naar/definitie.json>`. `dnb_statistics_search` zonder `dataset` doorzoekt deze catalogus (geen key nodig).
+- **dataset-argument**: een kale slug uit de catalogus (bijv. `exchange-rates-of-the-euro-and-gold-price-day`, wordt `statisticsdata/v2026061000/<slug>`), het pad `statisticsdata/<versie>/<dataset-slug>`, of een volledige URL op `https://api.dnb.nl/...`. Een onbekende slug geeft `invalid_input` met de dichtstbijzijnde slugs (geen 404 van DNB); een pad onder een andere versie gaat ongewijzigd door. Omdat elk verzoek de subscription key meedraagt, wordt elke andere URL (andere host, `http`, een poort of gebruikersnaam, een ander schema) zonder verzoek geweigerd met een `invalid_input`-fout. De datapunt-parser is defensief (accepteert records/observations/data/value/results-containers en period/value/unit in diverse casings; `marketValue` waar de catalogus dat aangeeft).
+- **Query-parameters**: alleen `page`, `pageSize` (standaard 2000, minimaal 500, 0 = alles), `sort` (`period asc|desc`) en `sortDirection`. De connector vraagt `pageSize=2000&sort=period&sortDirection=desc` (nieuwste eerst) en filtert periode en tekst client-side, met hooguit 5 pagina's per aanroep.
+- **Deprecation**: `_metadata.isDeprecated` en `expectedRemovalDate` komen in `access_note` en in de records (`deprecated`, `expected_removal_date`); `lastReleaseDate` als `last_release_date`. Op 6 nov 2026 markeerde DNB `macroeconomic-scoreboard-quarter`/`-year` als deprecated (verwijdering 27 jan 2027) en voegde vijf endpoints toe (o.a. `top-25-largest-categories-of-domestic-spending-quarter`, `mfi-household-deposits-and-loans-volumes-month`).
+- **Licentie**: CC-BY 4.0.
 
 
 ## Nieuwe bronnen (v0.3)
@@ -279,6 +284,7 @@ Meerdere woorden vrije tekst moeten als losse termen met `AND` worden verbonden:
 - **Tool**: `verkiezingsuitslagen_search`
 - **Endpoints**: `https://www.verkiezingsuitslagen.nl/verkiezingen/detailJson/{code}` (landelijk + regio-index) en `/detailJson/{code}/{stemregioId}` (provincie/gemeente). De verkiezingenlijst wordt uit de server-rendered overzichtspagina `/verkiezingen` geparsed; een JSON-lijstendpoint bestaat niet.
 - **Auth**: geen
+- **TLS**: de server stuurt alleen zijn leaf-certificaat, zonder het tussencertificaat Sectigo Public Server Authentication CA DV R36, en Node vult dat niet zelf aan (`UNABLE_TO_VERIFY_LEAF_SIGNATURE`). De connector levert het mee (`SECTIGO_DV_R36_INTERMEDIATE_PEM`, als `extraCa` van `http.ts`): alleen voor deze host, pas als fetch de keten weigert, en met de volledige controle tot een root van Node. Stuurt de site later de hele keten, dan gaat alles via fetch zoals bij elke bron.
 - **Codes**: `TK`, `EK`, `EP`, `GR`, `PS`, `WS`, `ER`, `KC` + datum, bv. `TK20251029`.
 - **Velden**: per partij stemmen, percentage en zetels; per gebied kiesgerechtigden, opkomst(percentage), geldige/blanco/ongeldige stemmen. Kiesraad levert Nederlandse getalnotatie (`1.790.634`, `16,94%`); de connector zet die om naar echte getallen.
 - **Beperking**: de databank gaat tot gemeenteniveau. Uitslagen per stembureau en voorkeurstemmen per kandidaat staan als bestanden op data.overheid.nl en zitten niet in deze tool.
@@ -339,13 +345,15 @@ Meerdere woorden vrije tekst moeten als losse termen met `AND` worden verbonden:
 - **Let op**: Kadaster hernoemde de BAG-service rond 7 oktober 2026 van `default` naar `baglv`; de oude URL geeft 404 `{"message":"Service not found."}`. De huidige servicenaam staat in `GET https://api.labs.kadaster.nl/datasets/bag/lv/services`
 - **Gedrag**: alleen read-only `SELECT` (zie `src/sources/sparql-linked-data.ts`), LIMIT hooguit 100; een geweigerde query is `invalid_input` zonder verzoek. Een fout van het endpoint (404, 5xx, timeout, netwerk) is een fout (`http_error`, `timeout`, ...), nooit een verzonnen rij
 
-## ORI documenttekst
+## Open Raadsinformatie (ORI / OpenBesluitvorming)
 
 - **Connector**: `ori` (category `discovery`)
-- **Tool**: `ori_document_get`
-- **Endpoint**: `GET https://api.openraadsinformatie.nl/v1/elastic/<index>/_doc/<id>?_source_includes=…` (alleen de benodigde velden), timeout 20 s, één retry. ORI bewaart de tekst van een document drie keer (`text`, `md_text`, `text_pages`); de tool haalt `md_text` (Markdown, één entry per pagina) en valt voor de zeldzame documenten zonder `md_text` terug op de platte paginatekst
-- **Auth**: geen
-- **Gedrag**: een tekst boven de responslimiet van 12 MB wordt zonder tekst opnieuw opgehaald, zodat de metadata en de bestandslink er toch zijn (gemeld). De ORI-indexlijst (al geladen voor `ori_search`) noemt de organisatie en onderscheidt een onbekende index van een onbekend id. De tekst is ORI's automatische extractie; het bestand zelf is de bron
+- **Tools**: `ori_search`, `ori_document_get` (en de ORI-route van `nl_gov_ask`)
+- **Base**: `https://openraadsinformatie.nl` (ook bereikbaar als `openbesluitvorming.nl`); documentatie op `/docs/api` (bron: `/API.md`). Het oude Elasticsearch-endpoint `api.openraadsinformatie.nl/v1/elastic` (en `/v1/resolve/`) is sinds ten minste 18 nov 2026 onbereikbaar; de oude numerieke record-ids hebben geen tegenhanger
+- **Endpoints**: `GET /api/search?query&organization&sort&dateFrom&dateTo&limit` (zoeken, timeout 20 s, één retry), `GET /api/entities/{entityId}` (één document, vergadering of motie; niet in de gedeelde HTTP-cache), `GET /api/sources` (organisatielijst voor `gemeente`, een dag in het geheugen). `/api/export/` wordt niet gebruikt
+- **Auth**: geen. Rate limit 60 eenheden per minuut per client (een zoekopdracht met een woordgroep kost een eenheid per woord extra)
+- **Geverifieerde eigenaardigheden** (19 nov 2026): `query` is vrije tekst, woorden worden geAND'd, "…" is een woordgroep; geen OR/NOT/prefix/any-modus, `"a b"~N` is een 400. `organization` neemt één hoofdlettergevoelige source key (onbekend = 400); er is geen filter op soort organisatie (een onbekende parameter wordt genegeerd). Het entity-id is `<type>:<leverancier>:<gemeente|provincie|waterschap>:<bron>:<id>`. `sortDate` is de vergaderdatum (bij registerstukken de registratiedatum) en kan in de toekomst liggen. `limit` max. 100; `totalCount` is vaak een schatting (`totalIsApproximate`). `markdownText` heeft geen paginagrenzen. Notubiz nest agendapunten (`agenda[].agenda_items[]`), anders dan de documentatie zegt. Een motie heeft `motion` (uitslag, `tally`, `votes` met `group_name`) en vaak ook `markdownText`
+- **Gedrag**: syntax die het platform niet kent wordt weggehaald en gemeld; `bestuurslaag` zonder `gemeente` filtert één pagina van 100 treffers op het entity-id (gemeld, totaal onbekend); een gemeente zonder ORI-bron wordt niet gezocht (gemeld, met vergelijkbare namen). Een onbekend entity-id (404) of verwijderd stuk (410) is een leeg resultaat dat dat zegt; elke andere storing is een fout, nooit een verzonnen record. De tekst is ORI's automatische extractie; het bestand zelf is de bron
 
 ## WODC Repository (repository.wodc.nl)
 

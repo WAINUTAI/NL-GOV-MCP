@@ -60,11 +60,11 @@ describe("DnbStatisticsSource", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const src = new DnbStatisticsSource(config, "test-key");
-    const out = await src.search({ dataset: "interest-rates", rows: 20 });
+    const out = await src.search({ dataset: "statistics/v1/interest-rates", rows: 20 });
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toContain("api.dnb.nl/interest-rates");
+    expect(url).toContain("api.dnb.nl/statistics/v1/interest-rates");
     const headers = init.headers as Record<string, string>;
     expect(headers["Ocp-Apim-Subscription-Key"]).toBe("test-key");
 
@@ -102,7 +102,7 @@ describe("DnbStatisticsSource", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const src = new DnbStatisticsSource(config, "test-key");
-    const out = await src.search({ dataset: "balance-of-payments", rows: 20 });
+    const out = await src.search({ dataset: "statistics/v1/balance-of-payments", rows: 20 });
 
     expect(out.items).toHaveLength(1);
     expect(out.items[0].period).toBe("2023");
@@ -115,7 +115,7 @@ describe("DnbStatisticsSource", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const src = new DnbStatisticsSource(config, "test-key");
-    const out = await src.search({ dataset: "interest-rates", query: "2024-02", rows: 20 });
+    const out = await src.search({ dataset: "statistics/v1/interest-rates", query: "2024-02", rows: 20 });
 
     expect(out.items).toHaveLength(1);
     expect(out.items[0].period).toBe("2024-02");
@@ -126,7 +126,7 @@ describe("DnbStatisticsSource", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const src = new DnbStatisticsSource(config, "test-key");
-    const out = await src.search({ dataset: "unknown-dataset", rows: 20 });
+    const out = await src.search({ dataset: "statistics/v1/unknown-dataset", rows: 20 });
 
     expect(out.items).toHaveLength(0);
     expect(out.total).toBe(0);
@@ -176,7 +176,8 @@ describe("DnbStatisticsSource: the subscription key goes to the DNB gateway only
 
     const out = await new DnbStatisticsSource(config, "test-key").search({ dataset, rows: 3 });
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe(expected);
+    expect(url.split("?")[0]).toBe(expected);
+    expect(new URL(url).searchParams.get("sortDirection")).toBe("desc");
     expect((init.headers as Record<string, string>)["Ocp-Apim-Subscription-Key"]).toBe("test-key");
     expect(out.items).toHaveLength(3);
   });

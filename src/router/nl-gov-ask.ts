@@ -31,7 +31,7 @@ import { CBS_POPULATION_TABLE, cbsCatalogItemUrl, cbsMunicipalityPopulation, cbs
 import type { RijksoverheidSource } from "../sources/rijksoverheid.js";
 import type { RijksbegrotingSource } from "../sources/rijksbegroting.js";
 import type { DuoSource } from "../sources/duo.js";
-import type { OriSource } from "../sources/ori.js";
+import { ORI_ORIGIN, ORI_SEARCH_ENDPOINT, type OriSource } from "../sources/ori.js";
 import { UITSPRAAK_DEFAULT_CHARS } from "../sources/rechtspraak.js";
 import { BWB_TEXT_DEFAULT_CHARS } from "../sources/wetten-bwb.js";
 import { clampWodcRows, mapWodcError, WODC_SEARCH_ENDPOINT, type WodcItem, type WodcSource } from "../sources/wodc.js";
@@ -402,7 +402,7 @@ export function registerNlGovAsk(server: McpServer, deps: NlGovAskDeps): void {
    * twice) instead of the bare record type.
    */
   function oriRecord({ snippet, ...item }: Record<string, unknown>): MCPRecord {
-    return record("ori", String(item.title ?? item.id ?? "ORI item"), String(item.url ?? "https://www.openraadsinformatie.nl"), item, String(snippet ?? item.type ?? ""), String(item.publishedAt ?? ""));
+    return record("ori", String(item.title || item.id || "ORI item"), String(item.url ?? ORI_ORIGIN), item, String(snippet ?? item.type_label ?? item.type ?? ""), String(item.publishedAt ?? ""));
   }
 
   /**
@@ -1028,7 +1028,7 @@ export function registerNlGovAsk(server: McpServer, deps: NlGovAskDeps): void {
           api: config.endpoints.apiRegister,
           rechtspraak: "https://uitspraken.rechtspraak.nl/api/zoek",
           eu_cellar: "https://publications.europa.eu/webapi/rdf/sparql",
-          ori: "https://api.openraadsinformatie.nl/v1/elastic/_search",
+          ori: ORI_SEARCH_ENDPOINT,
           tenderned: "https://www.tenderned.nl/papi/tenderned-rs-tns/v2",
           tuchtrecht: config.endpoints.bekendmakingenSru,
           samenwerkende_catalogi: config.endpoints.bekendmakingenSru,
@@ -2591,7 +2591,7 @@ export function registerNlGovAsk(server: McpServer, deps: NlGovAskDeps): void {
       // A named municipality plus a policy or council question: its council
       // documents in Open Raadsinformatie answer it ("GGZ-beleid gemeente
       // Utrecht"); national sources would return other places' news.
-      // ORI's explanation when it has no index for the municipality: that is
+      // ORI's explanation when it has no source for the municipality: that is
       // not an empty result, and the answer given instead says so.
       let oriScopeNote: string | undefined;
       /**
@@ -2599,22 +2599,21 @@ export function registerNlGovAsk(server: McpServer, deps: NlGovAskDeps): void {
        * ORI_DEEP_FETCH_DEADLINE_MS: the record that replaces it, or a note why not.
        */
       const oriDeepFetch = async (items: Array<Record<string, unknown>>): Promise<{ record?: MCPRecord; position?: number; note: string }> => {
-        const position = items.findIndex((x) => x.type === "MediaObject" && typeof x.index === "string" && typeof x.id === "string");
-        if (position < 0) return { note: "Geen document onder de treffers om de tekst van mee te geven (alleen vergaderingen of agendapunten); hun documenten staan in attachment_ids, te lezen met ori_document_get." };
+        const position = items.findIndex((x) => x.type === "Document" && typeof x.id === "string" && x.id.length > 0);
+        if (position < 0) return { note: "Geen document onder de treffers om de tekst van mee te geven (alleen vergaderingen of moties); hun documenten leest ori_document_get met het entity_id (data.id)." };
         const best = items[position];
-        const index = String(best.index);
         const id = String(best.id);
         let timer: ReturnType<typeof setTimeout> | undefined;
-        const fetchDoc = timed("ori", () => ori.getDocument({ index, id, max_chars: 4000 }));
+        const fetchDoc = timed("ori", () => ori.getDocument({ entity_id: id, max_chars: 4000 }));
         fetchDoc.catch(() => undefined);
         const deadline = new Promise<"deadline">((resolve) => {
           timer = setTimeout(() => resolve("deadline"), ORI_DEEP_FETCH_DEADLINE_MS);
         });
-        const more = `De hele tekst of de pagina's met een zoekterm: ori_document_get (index '${index}', id '${id}').`;
+        const more = `De hele tekst of de passages met een zoekterm: ori_document_get (entity_id '${id}').`;
         try {
           const res = await Promise.race([fetchDoc, deadline]);
           if (res === "deadline") {
-            fallbackSteps.push(`ori:deep_fetch_deadline:${index}/${id}`);
+            fallbackSteps.push(`ori:deep_fetch_deadline:${id}`);
             return { note: `De tekst van het bovenste document is niet afgewacht (geen antwoord binnen ${Math.round(ORI_DEEP_FETCH_DEADLINE_MS / 1000)} s). ${more}` };
           }
           const item = res.item;
@@ -2629,7 +2628,7 @@ export function registerNlGovAsk(server: McpServer, deps: NlGovAskDeps): void {
             note: `Omdat de vraag om de inhoud vroeg, staat de tekst van het bovenste document ('${String(item.title ?? id)}') erbij: ${text.length} tekens${item.text_truncated ? ", afgekapt" : ""}, ORI's automatische tekstextractie. ${more}`,
           };
         } catch {
-          fallbackSteps.push(`ori:deep_fetch_failed:${index}/${id}`);
+          fallbackSteps.push(`ori:deep_fetch_failed:${id}`);
           return { note: `De tekst van het bovenste document ophalen is mislukt. ${more}` };
         } finally {
           clearTimeout(timer);
@@ -2664,7 +2663,7 @@ export function registerNlGovAsk(server: McpServer, deps: NlGovAskDeps): void {
           if (out.no_index) {
             // Nothing was searched: ORI holds no council records under this name.
             fallbackSteps.push(`ori:${gemeente}:no_index`);
-            triedRoutes.push(`Open Raadsinformatie ${gemeente} (geen ORI-index, niet gezocht)`);
+            triedRoutes.push(`Open Raadsinformatie ${gemeente} (geen ORI-bron, niet gezocht)`);
             oriScopeNote = out.access_note;
           } else {
             routeEmpty(`Open Raadsinformatie ${gemeente}`, `ori:${gemeente}:no_results`);
@@ -2893,8 +2892,7 @@ export function registerNlGovAsk(server: McpServer, deps: NlGovAskDeps): void {
         const oriPlaceNote = policyIntent?.municipal && policyIntent.gemeente && oriQuery.includes(oriPlacePhrase(policyIntent.gemeente))
           ? `Open Raadsinformatie is in alle raden doorzocht met de gemeente als woordgroep (${oriPlacePhrase(policyIntent.gemeente)}), niet als los woord.`
           : undefined;
-        // ORI gives a lower bound instead of a total above 10,000 hits.
-        type PolicyHit = { connector: string; label: string; records: MCPRecord[]; endpoint: string; params: Record<string, string>; total: number | null | undefined; totalLowerBound?: number };
+        type PolicyHit = { connector: string; label: string; records: MCPRecord[]; endpoint: string; params: Record<string, string>; total: number | null | undefined };
         const jobs: Array<{ connector: string; label: string; run: () => Promise<PolicyHit> }> = [];
         if (policyIntent?.municipal) {
           jobs.push({
@@ -2903,7 +2901,7 @@ export function registerNlGovAsk(server: McpServer, deps: NlGovAskDeps): void {
             run: async () => {
               const out = await timed("ori", () => ori.search({ query: oriQuery, rows: top }));
               const records = out.items.map(oriRecord);
-              return { connector: "ori", label: "Open Raadsinformatie", records, endpoint: out.endpoint, params: out.params, total: out.total, totalLowerBound: out.total_lower_bound };
+              return { connector: "ori", label: "Open Raadsinformatie", records, endpoint: out.endpoint, params: out.params, total: out.total };
             },
           });
         }
@@ -2986,7 +2984,6 @@ export function registerNlGovAsk(server: McpServer, deps: NlGovAskDeps): void {
                   query_params: hit.params,
                   returned_results: hit.records.length,
                   total_results: hit.total ?? null,
-                  ...(hit.totalLowerBound !== undefined ? { total_lower_bound: hit.totalLowerBound } : {}),
                 },
               },
             });

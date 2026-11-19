@@ -1,4 +1,9 @@
+import type { IncomingMessage } from "node:http";
+import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
+import { Readable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
+import tls from "node:tls";
+import zlib from "node:zlib";
 import {
   ConnectorQueueFullError,
   acquireConnectorSlot,
@@ -29,6 +34,13 @@ export class SourceRequestError extends Error {
     | "circuit_open";
   public readonly retryAfter?: number;
   public readonly endpoint: string;
+  /**
+   * A source's own explanation of this failure, which mapSourceError adds to the
+   * message (e.g. that a 429 is the limit of the API key, not an outage).
+   */
+  public readonly hint?: string;
+  /** Replaces mapSourceError's generic suggestion when the source knows a better one. */
+  public readonly suggestion?: string;
 
   constructor(args: {
     message: string;
@@ -36,6 +48,8 @@ export class SourceRequestError extends Error {
     code: SourceRequestError["code"];
     status?: number;
     retryAfter?: number;
+    hint?: string;
+    suggestion?: string;
   }) {
     super(args.message);
     this.name = "SourceRequestError";
@@ -46,6 +60,8 @@ export class SourceRequestError extends Error {
     this.code = args.code;
     this.status = args.status;
     this.retryAfter = args.retryAfter;
+    this.hint = args.hint;
+    this.suggestion = args.suggestion;
   }
 }
 
@@ -77,6 +93,15 @@ export interface RequestOptions {
    * does not count toward the connector's circuit breaker, which every caller shares.
    */
   callerBudget?: boolean;
+  /**
+   * Extra certificates (PEM) to trust next to Node's default CA list, for a host
+   * that sends an incomplete chain: its missing intermediate goes here. Used only
+   * once fetch refuses that chain, and only for the origin of the first URL; a
+   * redirect to another origin goes out without it (see fetchWithTimeout). The
+   * normal verification stays in force (hostname, validity, chain up to a root of
+   * Node's own CA list): this only supplies a missing link.
+   */
+  extraCa?: readonly string[];
 }
 
 export interface HttpMeta {
@@ -195,16 +220,115 @@ function keepHeaders(headers: Record<string, string>, keep: (name: string) => bo
 }
 
 /**
+ * Node's own CA list: tls.getCACertificates("default") where it exists (Node 22.15+;
+ * it also holds NODE_EXTRA_CA_CERTS and, under --use-system-ca, the system store),
+ * else the bundled Mozilla roots.
+ */
+function defaultCaCertificates(): readonly string[] {
+  return typeof tls.getCACertificates === "function" ? tls.getCACertificates("default") : tls.rootCertificates;
+}
+
+/** One keep-alive agent per set of extra certificates, trusting Node's CA list plus those. */
+const extraCaAgents = new Map<string, HttpsAgent>();
+
+function extraCaAgent(extraCa: readonly string[]): HttpsAgent {
+  const key = extraCa.join("\n");
+  let agent = extraCaAgents.get(key);
+  if (!agent) {
+    // Default verification: rejectUnauthorized stays true and the hostname is checked.
+    agent = new HttpsAgent({ keepAlive: true, ca: [...defaultCaCertificates(), ...extraCa] });
+    extraCaAgents.set(key, agent);
+  }
+  return agent;
+}
+
+const NULL_BODY_STATUSES = new Set([204, 205, 304]);
+
+/** The response body, decompressed when the source compressed it (fetch does this itself). */
+function decodedBody(res: IncomingMessage): Readable {
+  const encoding = String(res.headers["content-encoding"] ?? "").trim().toLowerCase();
+  const decoder =
+    encoding === "gzip" || encoding === "x-gzip" ? zlib.createGunzip()
+    : encoding === "br" ? zlib.createBrotliDecompress()
+    : undefined;
+  if (!decoder) return res;
+  res.on("error", (error) => decoder.destroy(error));
+  return res.pipe(decoder);
+}
+
+/** The TLS errors of a chain Node cannot complete: the ones extra certificates can mend. */
+const INCOMPLETE_CHAIN_CODES = new Set(["UNABLE_TO_VERIFY_LEAF_SIGNATURE", "UNABLE_TO_GET_ISSUER_CERT_LOCALLY"]);
+
+function isIncompleteChainError(error: unknown): boolean {
+  const cause = error instanceof Error ? (error as { cause?: { code?: unknown } }).cause : undefined;
+  return typeof cause?.code === "string" && INCOMPLETE_CHAIN_CODES.has(cause.code);
+}
+
+/** Origins whose chain fetch could not complete: their extraCa requests skip fetch from then on (per process). */
+const extraCaOrigins = new Set<string>();
+
+/**
+ * One request over node:https under the given agent, answered as a fetch Response,
+ * so the rest of request() (redirects, body cap, timeouts) treats it as any other.
+ * Used for RequestOptions.extraCa: the built-in fetch takes no CA option, and its
+ * `dispatcher` would need an undici Agent of the same major version as the undici
+ * bundled in that Node release (6 in Node 22, 7 in Node 24), which no single npm
+ * dependency matches. Redirects are not followed here, as fetch with redirect "manual".
+ */
+function fetchWithAgent(
+  url: string,
+  init: { method: "GET" | "POST"; headers: Record<string, string>; body?: string; signal: AbortSignal },
+  agent: HttpsAgent,
+): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    const req = httpsRequest(
+      url,
+      { method: init.method, headers: { "accept-encoding": "gzip, br", ...init.headers }, agent, signal: init.signal },
+      (res) => {
+        try {
+          const status = res.statusCode ?? 0;
+          const headers = new Headers();
+          for (let i = 0; i + 1 < res.rawHeaders.length; i += 2) headers.append(res.rawHeaders[i], res.rawHeaders[i + 1]);
+          if (NULL_BODY_STATUSES.has(status)) {
+            res.resume();
+            resolve(new Response(null, { status, headers }));
+            return;
+          }
+          const body = decodedBody(res);
+          if (body !== res) {
+            headers.delete("content-encoding");
+            headers.delete("content-length");
+          }
+          resolve(new Response(Readable.toWeb(body) as unknown as ReadableStream<Uint8Array>, { status, headers }));
+        } catch (error) {
+          res.destroy();
+          reject(error);
+        }
+      },
+    );
+    req.on("error", reject);
+    req.end(init.body);
+  });
+}
+
+/**
  * fetch under one header-phase timeout for the whole redirect chain. Redirects are
  * followed here, not by fetch: fetch keeps custom headers such as an API key on a
  * redirect to another origin. Once a hop leaves the origin of the first URL, only
  * the generic headers go along, also on later hops. The method changes as fetch
  * changes it: 301/302/303 turn a POST into a GET without body, 307/308 keep both.
+ *
+ * With extraCa, a hop to the first URL's origin that fetch refuses for an incomplete
+ * chain is sent again over https with those extra certificates trusted (see
+ * fetchWithAgent), and that origin's later extraCa requests go that way at once. So
+ * a site that sends its full chain costs nothing extra, every other failure stays
+ * as it was, and a hop to another origin never gets the extra certificates.
  */
 async function fetchWithTimeout(
   url: string,
   init: { method: "GET" | "POST"; headers: Record<string, string>; body?: string },
   timeoutMs: number,
+  extraCa?: readonly string[],
 ): Promise<{ response: Response; url: string }> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
@@ -212,8 +336,22 @@ async function fetchWithTimeout(
   let { method, headers, body } = init;
   try {
     const origin = new URL(url).origin;
+    const agent = extraCa?.length && origin.startsWith("https:") ? extraCaAgent(extraCa) : undefined;
     for (let hop = 0; ; hop += 1) {
-      const response = await fetch(current, { method, headers, body, redirect: "manual", signal: controller.signal });
+      const withAgent = agent && new URL(current).origin === origin ? agent : undefined;
+      let response: Response;
+      if (withAgent && extraCaOrigins.has(origin)) {
+        response = await fetchWithAgent(current, { method, headers, body, signal: controller.signal }, withAgent);
+      } else {
+        try {
+          response = await fetch(current, { method, headers, body, redirect: "manual", signal: controller.signal });
+        } catch (error) {
+          if (!withAgent || !isIncompleteChainError(error)) throw error;
+          extraCaOrigins.add(origin);
+          logger.info({ origin }, "source_request_extra_ca");
+          response = await fetchWithAgent(current, { method, headers, body, signal: controller.signal }, withAgent);
+        }
+      }
       const location = REDIRECT_STATUSES.has(response.status) ? response.headers.get("location") : null;
       if (location === null) return { response, url: current };
 
@@ -488,6 +626,7 @@ async function request(
             body: body ? JSON.stringify(body) : undefined,
           },
           timeoutMs,
+          options.extraCa,
         );
 
         const networkElapsedMs = Date.now() - started;

@@ -119,6 +119,7 @@ Automatische transcripties (spraak-naar-tekst) van elk debat van Tweede en Eerst
 
 ## DUO
 - `duo_datasets_search` — dataset catalogue (CKAN `package_search`)
+  - fallback when `package_search` is down (HTTP 409 "Search Error", 5xx or time-out; since 18 Nov 2026 DUO's Solr index does not load): the whole catalogue (`package_list` + `package_show`, 57 datasets in Nov 2026, kept 1 hour, loaded within 25 s) is searched locally. Every word must occur in name, title, notes or tags (case- and accent-insensitive; part of a word, but a word of at most three letters such as `vo` or `mbo` only as a whole word); title hits first. Same record shape; `params.mode` is `local-catalog` and the `access_note` says so
 - `duo_schools` — **per-school records** (CKAN datastore), not catalogue hits
   - inputs: `name` (free text), `municipality`, `place`, `postcode` (exact, case-insensitive input), `sector` (`po`|`vo`|`mbo`|`ho`), `top`, pagination/outputFormat/verbose/dryRun
   - output: naam, instellingscode/vestigingscode, bevoegd gezag, onderwijstype, adres, postcode, plaats, gemeente(+code), provincie, denominatie, telefoon, website
@@ -159,26 +160,25 @@ Automatische transcripties (spraak-naar-tekst) van elk debat van Tweede en Eerst
 
 ## ORI / Open Raadsinformatie
 - `ori_search`
-  - raadsdocumenten, agendapunten, vergaderingen en besluiten van gemeenten, provincies en waterschappen via ORI Elastic `_search`
-  - standaard moeten alle woorden voorkomen (`match: "all"`), `match: "any"` vraagt minstens één; de query (max. 500 tekens) accepteert "phrases", OR/AND/NOT in hoofdletters, -term en prefix*
-  - `gemeente` beperkt tot één orgaan, ook een provincie of waterschap (exact tegen de live indexlijst; een naam zonder ORI-index levert 0 records en zegt dat); `bestuurslaag` (`gemeente`, `provincie`, `waterschap`) is een filter
-  - `date_from`/`date_to` filteren op de vergaderdatum; `sort: "date_newest"` sorteert op vergaderdatum en laat datums na vandaag weg tenzij `date_to` gezet is
-  - documenten linken naar hun bestand; waar de ORI-link bekend kapot is, gaat de link naar het bronsysteem (`link_note`), elders is `data.original_url` (ook per bijlage) de uitwijk; agendapunten en vergaderingen linken naar hun ORI-record (`link_type`) met hun documenten onder `attachments`
-  - `data.date_type` zegt wat de datum is (vergaderdatum, documentdatum, ...); totalen boven 10.000 zijn een ondergrens; `access_note` waarschuwt bij een verouderde index en meldt een herschreven zoekterm
-  - faalt ORI, dan volgt een foutmelding en geen leeg resultaat
-  - records tonen een korte passage; de volledige tekst van een document leest `ori_document_get` met `data.index` en `data.id`
+  - raadsdocumenten, vergaderingen en moties van gemeenten, provincies en waterschappen via het OpenBesluitvorming-platform van ORI (`GET https://openraadsinformatie.nl/api/search`; het oude `api.openraadsinformatie.nl/v1/elastic` bestaat niet meer)
+  - alle woorden moeten voorkomen; "aanhalingstekens" maken een woordgroep. OR, NOT/-woord, woord* en `"…"~N` kent het platform niet: die worden uit de zoekterm gehaald en in `access_note` gemeld. `match: "any"` bestaat niet meer en wordt gemeld (er is met alle woorden gezocht)
+  - `gemeente` beperkt tot één orgaan, ook een provincie of waterschap, via ORI's organisatielijst (`/api/sources`; hoofdletters, accenten, leestekens, 'Gemeente'/'Provincie'/'Hoogheemraadschap van' en namen als 's-Gravenhage/Den Haag tellen niet). Een naam die meerdere organisaties delen (Utrecht, Groningen, Limburg) wordt de gemeente, dan de provincie, tenzij `bestuurslaag` iets anders zegt; de andere worden genoemd. Een naam zonder ORI-bron levert 0 records en zegt dat, met vergelijkbare namen
+  - `bestuurslaag` zonder `gemeente`: het platform kan daar niet op filteren, dus de tool haalt één pagina van 100 treffers en houdt die van de gevraagde laag (af te lezen uit het entity-id); het totaal is dan onbekend (`null`) en `access_note` meldt het
+  - `date_from`/`date_to` filteren op de vergaderdatum (`sortDate`); `sort: "date_newest"` sorteert daarop en laat datums na vandaag weg tenzij `date_to` gezet is; `future_date` markeert een datum na vandaag
+  - `rows` tot 100 (het maximum van het platform; meer wordt 100, gemeld)
+  - records: `data.id` (het entity-id voor `ori_document_get`), `type` (`Document`, `Meeting`, `Motion`), `type_label`, `organization`, `organization_type`, `source_system`, `publishedAt` (vergaderdatum), `date_label`, `url` (een document: het bestand; anders `page_url`), `page_url` (de pagina op openraadsinformatie.nl), `download_url`, `matched_page`, `page_count`; de passage staat in `snippet`
+  - het totaal is ORI's `totalCount`; als ORI het schat zegt `total_is_approximate` en `access_note` dat
+  - faalt ORI (time-out, 429 bij meer dan 60 verzoeken per minuut, 503 bij te veel woordgroep-zoekopdrachten, 504), dan volgt een foutmelding met `suggestion` en geen leeg resultaat; een zoekterm die na het weghalen van de syntax leeg is, is `invalid_input`
 - `ori_document_get`
-  - de tekst van één ORI-document via `GET /<index>/_doc/<id>` (alleen de benodigde velden): ORI's eigen tekstextractie per pagina (`--- pagina N ---`), als Markdown (`md_text`) waar ORI die heeft, anders de platte paginatekst; plus de metadata (titel, organisatie, vergaderdatum, bestandslink, `original_url`)
-  - `index` (verplicht): de ORI-indexnaam uit `data.index` van `ori_search`, bv. `ori_delft`, `ori_leidschendam-voorburg`, `osi_noord-holland`, `owi_limburg`; geen gemeentenaam. Patroon `ori_|osi_|owi_` + kleine letters/cijfers/`_`/`-`
-  - `id` (verplicht): het record-id uit `data.id` (of een `attachments[].id` in dezelfde index), bv. `1731608`; letters, cijfers, `_` en `-`, max. 64 tekens
-  - `zoekterm` (optioneel, max. 200 tekens): alleen de pagina's met de term (zoals geschreven, anders pagina's met al zijn woorden; hoofdletters en accenten tellen niet); `zoekterm_pages` noemt ze, `access_note` telt de treffers
-  - `pagina` (optioneel): een pagina of bereik, `3` of `'3-5'` (van laag naar hoog); te combineren met `zoekterm`. Een ongeldig bereik (`'5-3'`, tekst) wordt bij de invoervalidatie geweigerd
-  - `max_chars` (standaard 12000, min 1, max 50000): begrenst de tekst; `text_truncated` en `next_pagina` zeggen waar je verder leest
-  - output (`data`): naast de zoekvelden `text_available`, `text`, `text_format`, `text_source`, `page_count`, `pages_returned`, `text_chars`, `text_total_chars`, `text_truncated`, `next_pagina`, `zoekterm_pages`/`zoekterm_hits`, `type_label`, `ori_record_url`
-  - agendapunten en vergaderingen hebben geen eigen tekst (`text_unavailable_reason: "not_a_document"`); hun documenten staan in `attachment_ids`. Een document zonder geëxtraheerde tekst (scan, audio) zegt dat en linkt het bestand; een tekst boven de responslimiet van 12 MB geeft de metadata zonder tekst, gemeld
-  - een onbekende index of een onbekend id is een leeg resultaat dat dat zegt (`summary` noemt welk van de twee); een storing van ORI is een fout met `suggestion`
+  - één ORI-record via `GET https://openraadsinformatie.nl/api/entities/{entity_id}`
+  - `entity_id` (verplicht): `data.id` uit `ori_search`, een `agenda[].documents[].id` van een vergadering of de `text_entity_id` van een motie, bv. `document:notubiz:gemeente:delft:17299426`; patroon `<type>:` + letters/cijfers/`_ . ~ : -`, max. 300 tekens. De oude `index` + `id` bestaan niet meer
+  - een document: ORI's tekstextractie (`markdownText`, Markdown, één tekst zonder paginagrenzen) met de metadata (titel, organisatie, vergaderdatum, `date_modified`, `url`/`download_url`, `source_url`, `meeting_id`)
+  - `zoekterm` (optioneel, max. 200 tekens): alleen de passages met de term (de alinea plus twee alinea's eromheen; zoals geschreven, anders alinea's met al zijn woorden; hoofdletters en accenten tellen niet); `zoekterm_hits`, `zoekterm_passages`, `zoekterm_match`
+  - `max_chars` (standaard 12000, max 50000) begrenst de tekst; `next_offset` zegt waar je verder leest met `offset`
+  - `pagina` wordt niet meer toegepast (de tekst heeft geen paginagrenzen) en dat staat in `access_note`
+  - een vergadering: `agenda` (nummer, titel, documenten per punt, sub-punten meegenomen), `motions` (met uitslag), `recordings`; geen eigen tekst. Een motie: `motion` (soort, status, uitslag, `tally`, `votes_by_party`) en de tekst als ORI die heeft
+  - een document zonder geëxtraheerde tekst zegt dat en linkt het bestand; een onbekend id (404) of een verwijderd stuk (410) is een leeg resultaat dat dat zegt; een storing van ORI is een fout met `suggestion`
   - de tekst is ORI's automatische extractie; het bestand op `url` is de bron
-
 ## NDW
 - `ndw_search`
   - live discovery op NDW open pages/docs (opendata/docs/dexter)
@@ -211,7 +211,10 @@ Automatische transcripties (spraak-naar-tekst) van elk debat van Tweede en Eerst
 
 ## Nationaal GeoRegister (NGR)
 - `ngr_discovery_search`
-  - CSW discovery via GetRecords (CQL AnyText)
+  - CSW discovery via GetRecords (CQL AnyText): every query word must match, per word `AnyText = 'w'` (full-text, ranks by relevance) OR `AnyText like '%w%'` (substring, for compounds); only letters and digits of the query reach the constraint
+  - feature catalogues (ISO 19110) are excluded with `type <> 'featureCatalog'`: GeoNetwork cannot return them as ISO 19139 and silently dropped them from the page, which made "bag" return 0 of 218 matches
+  - datasets (`MD_DataIdentification`) and services (`SV_ServiceIdentification`) both give title, abstract, keywords and date
+  - a real zero-hit search returns 0 records with an `access_note`; a response without `GetRecordsResponse`/`SearchResults`, an OWS `ExceptionReport`, or records that do not parse is an error (`malformed_response`), not an empty result
   - retourneert metadatarecords met titel + metadata URL
 
 ## Ruimtelijkeplannen.nl (Wro/Bro)
@@ -523,13 +526,14 @@ Look up the registered energy label (energielabel) for a Dutch address from EP-O
 
 ## dnb_statistics_search
 
-Haalt datapunten op uit de DNB Statistics API (De Nederlandsche Bank).
+Zoekt in de catalogus van de DNB Statistics API (De Nederlandsche Bank) en haalt datapunten op. Twee modi:
 
-- **Input**: `dataset` (verplicht: het pad `statisticsdata/<versie>/<dataset-slug>`, dat onder `https://api.dnb.nl` wordt gehangen, of een volledige URL op `https://api.dnb.nl/...`), `query` (optioneel vrije-tekstfilter, client-side), `startPeriod`, `endPeriod` (optionele SDMX-periodes), `rows`.
-- **Geweigerd**: een URL op een andere host, met `http`, een poort of een gebruikersnaam, of met een ander schema (`file:`, `ftp:`) gaat niet de deur uit: de subscription key gaat alleen naar de DNB-gateway. Zo'n `dataset` geeft een `invalid_input`-fout zonder verzoek, met een `suggestion` die zegt wat wel mag.
-- **Output**: records met `period`, `value`, `unit`, `label`, `frequency` per datapunt.
-- **Auth**: `DNB_API_KEY` vereist (header `Ocp-Apim-Subscription-Key`); zonder key `not_configured`.
-- **Voorbeeld**: `{ "dataset": "interest-rates", "startPeriod": "2023", "rows": 24 }`.
+- **Catalogus** (zonder `dataset`): `query` zoekt in titel, slug, DNB-onderwerp, beschrijving, eenheid en dimensies van de 88 datasets (versie `v2026061000`, gegenereerd uit DNB's OpenAPI-definitie, zie `src/sources/dnb-catalog.ts`). Nederlandse woorden worden naar de Engelse DNB-termen vertaald (`hypotheek` → mortgage, `pensioen` → pension, `wisselkoers` → exchange rate, ...). Zonder `query` de hele lijst. Geen API-key nodig, geen verzoek. Per record: `slug`, `dataset` (pad), `category`, `description`, `unit`, `dimensions`, `deprecated`.
+- **Data** (met `dataset`): een kale slug uit de catalogus (wordt `statisticsdata/v2026061000/<slug>`), het pad `statisticsdata/<versie>/<slug>` of een volledige URL op `https://api.dnb.nl/...`. Nieuwste records eerst (`sort=period&sortDirection=desc`, pagina's van 2000). `startPeriod`/`endPeriod` (`2024`, `2024-03`, `2024-03-31` of `2024Q2`, inclusief) en `query` filteren client-side; daarvoor leest de tool zo nodig verdere pagina's (max. 5) tot de startperiode bereikt is.
+- **Geweigerd** (`invalid_input`, zonder verzoek): een onbekende slug (kaal of onder `v2026061000`; de `suggestion` en `details.suggestions` noemen de dichtstbijzijnde slugs), een onleesbare periode, en een URL op een andere host, met `http`, een poort of een gebruikersnaam, of met een ander schema (`file:`, `ftp:`): de subscription key gaat alleen naar de DNB-gateway. Een pad onder een andere versie gaat ongewijzigd door.
+- **Output**: records met `period` (datum), `value`, `unit` (uit het record of de catalogus), `label` (de dimensiewaarden), `dimensions` (bijv. `currency`, `sector`), `last_release_date`; bij een door DNB als deprecated gemarkeerde dataset ook `deprecated` en `expected_removal_date`. `access_note` meldt de publicatiedatum, deprecation en hoeveel records doorzocht zijn.
+- **Auth**: `DNB_API_KEY` vereist voor de datamodus (header `Ocp-Apim-Subscription-Key`); zonder key `not_configured`.
+- **Voorbeelden**: `{ "query": "hypotheek" }`; `{ "dataset": "top-25-largest-categories-of-domestic-spending-quarter", "rows": 25 }`; `{ "dataset": "exchange-rates-of-the-euro-and-gold-price-month", "query": "US dollar", "startPeriod": "2024" }`.
 
 
 ## Nieuwe tools (v0.3)

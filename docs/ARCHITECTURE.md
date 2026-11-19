@@ -116,7 +116,7 @@ The tool handler in `tools.ts` maps `items` to `MCPRecord[]` and wraps provenanc
 | `api-register.ts` | REST (key required) | `api_register` |
 | `knmi.ts` | REST (key required) | `knmi` |
 | `pdok.ts` | REST (PDOK Locatieserver) | `pdok_bag` |
-| `ori.ts` | Elasticsearch (`_search`, and `_doc` for one document's text) | `ori`, `ori_pages` |
+| `ori.ts` | REST/JSON (OpenBesluitvorming: `/api/search`, `/api/entities/{id}`, `/api/sources`) | `ori` |
 | `ndw.ts` | SPARQL | `ndw` |
 | `luchtmeetnet.ts` | REST | `luchtmeetnet` |
 | `rdw.ts` | CKAN | `rdw` |
@@ -164,7 +164,7 @@ The tool handler in `tools.ts` maps `items` to `MCPRecord[]` and wraps provenanc
 
 | File | Purpose |
 |------|---------|
-| `http.ts` | `getJson()`, `getText()`, `postJson()`, `getBinary()` — all HTTP goes through here. Adds timeout (10s default), retry with exponential backoff (2 retries default), cache lookup, circuit breaker check, concurrency slot acquisition, and on request a crawl delay per connector (`crawlDelayMs`: the least time between two network requests, as a site's robots.txt asks; used for nwo.nl and zonmw.nl). Throws typed `SourceRequestError`. |
+| `http.ts` | `getJson()`, `getText()`, `postJson()`, `getBinary()` — all HTTP goes through here. Adds timeout (10s default), retry with exponential backoff (2 retries default), cache lookup, circuit breaker check, concurrency slot acquisition, and on request a crawl delay per connector (`crawlDelayMs`: the least time between two network requests, as a site's robots.txt asks; used for nwo.nl and zonmw.nl), and on request extra CA certificates for a host that sends an incomplete chain (`extraCa`: once fetch refuses the chain, that origin goes over `node:https` with Node's CA list plus the missing intermediate; used for verkiezingsuitslagen.nl). Throws typed `SourceRequestError`. |
 | `connector-runtime.ts` | Per-connector state machine: health counters, circuit breaker (3 failures → open, 5 min cooldown, probe-on-recovery), concurrency limiter (max 3 in-flight, queue with 30s timeout), HTTP response cache (TTL by source category, max 1000 entries, LRU eviction). |
 | `response.ts` | Factory functions: `successResponse()`, `errorResponse()`, `mapSourceError()` (translates `SourceRequestError` → typed MCP error), `toMcpToolPayload()` (wraps result for MCP transport). |
 | `tool-runner.ts` | `buildFormattedResponse()` — the standard post-processing pipeline: pagination → cross-reference enrichment of the returned page → output formatting → wrap as success response. Also `dryRunPayload()` and `singleConnectorVerbose()`. |

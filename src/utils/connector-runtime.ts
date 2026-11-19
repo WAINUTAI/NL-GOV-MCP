@@ -42,9 +42,6 @@ const CONNECTOR_CATEGORY: Record<string, ConnectorCategory> = {
   ngr: "discovery",
   rivm: "discovery",
   ori: "discovery",
-  // Label of the checks that a council system's agenda page answers (ori.ts
-  // fetches those pages itself; the name keeps them apart from ORI in the logs).
-  ori_pages: "discovery",
   api_register: "discovery",
   // The register's public website pages, read when its JSON API cannot be used:
   // apart, so failures of the API cannot open the circuit for this path too.
@@ -233,7 +230,7 @@ export function inferConnectorName(endpointUrl: string): string {
     if (host === "gehoord.de") return "gehoord";
     if (host.includes("verkiezingsuitslagen.nl")) return "verkiezingsuitslagen";
     if (host.includes("nationaalgeoregister.nl")) return "ngr";
-    if (host.includes("ori") && host.includes("overheid")) return "ori";
+    if (host === "openraadsinformatie.nl" || host === "openbesluitvorming.nl") return "ori";
     if (host.includes("ndw")) return "ndw";
     if (host.includes("rdw.nl")) return "rdw";
     if (host.includes("waterinfo.rws.nl") || host.includes("rijkswaterstaat")) {

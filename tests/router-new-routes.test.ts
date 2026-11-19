@@ -450,43 +450,47 @@ describe("nl_gov_ask: a Kamerbrief", () => {
 });
 
 describe("nl_gov_ask: the text of the best council document", () => {
-  const ALIASES = { ori_delft_20250407054803: { aliases: { ori_delft: {} } } };
-  const ORGS = { _shards: { total: 1, successful: 1, skipped: 0, failed: 0 }, hits: { total: { value: 1, relation: "eq" }, hits: [{ _index: "ori_delft_20250407054803", _source: { name: "Gemeente Delft", classification: "Municipality" } }] } };
+  const SOURCES = { sources: [{ key: "delft", label: "Delft", supplier: "notubiz", organizationType: "gemeente", implemented: true }] };
   const hit = (id: string, type: string, title: string) => ({
-    _id: id,
-    _index: "ori_delft_20250407054803",
-    _source: { "@type": type, name: title, last_discussed_at: "2026-06-01T20:00:00+02:00", url: `https://api.openraadsinformatie.nl/v1/resolve/${id}` },
-    highlight: { text: [`Passage uit ${title}`] },
+    entityId: id,
+    organization: "Delft",
+    entityType: type,
+    entityTypeLabel: type === "Document" ? "Document" : "Vergadering",
+    date: "1 juni 2026",
+    sortDate: "2026-06-01T18:00:00Z",
+    title,
+    summary: `Passage uit ${title}`,
+    ...(type === "Document" ? { downloadUrl: `https://fsn1.your-objectstorage.com/woozi-dev/documents/notubiz/gemeente/delft/${id.split(":").pop()}/1/x.pdf` } : {}),
   });
+  const DOC = "document:notubiz:gemeente:delft:1731608";
 
   function mockOri(hits: Array<ReturnType<typeof hit>>) {
-    mockFetch((url, body) => {
-      if (url.hostname !== "api.openraadsinformatie.nl") return undefined;
-      if (url.pathname.endsWith("/_aliases")) return jsonResponse(ALIASES);
-      if (url.pathname.includes("/_doc/")) {
-        return jsonResponse({ _index: "ori_delft_20250407054803", _id: "1731608", found: true, _source: { "@type": "MediaObject", name: "Motie parkeren", md_text: ["De raad verzoekt het college de parkeernorm te verlagen."], text_pages: [{ page_number: 1 }] } });
+    mockFetch((url) => {
+      if (url.hostname !== "openraadsinformatie.nl") return undefined;
+      if (url.pathname === "/api/sources") return jsonResponse(SOURCES);
+      if (url.pathname.startsWith("/api/entities/")) {
+        return jsonResponse({ entityId: DOC, entityType: "Document", entityTypeLabel: "Document", title: "Motie parkeren", organization: "Delft", sortDate: "2026-06-01T18:00:00Z", markdownText: "De raad verzoekt het college de parkeernorm te verlagen." });
       }
-      if (body?.includes('"Organization"')) return jsonResponse(ORGS);
-      return jsonResponse({ _shards: ORGS._shards, hits: { total: { value: hits.length, relation: "eq" }, hits }, aggregations: {} });
+      return jsonResponse({ results: hits, totalCount: hits.length, totalIsApproximate: false, reachableCount: hits.length, hasMore: false });
     });
   }
 
   it("adds the text of the best document when the question asks for the content", async () => {
-    mockOri([hit("2000001", "AgendaItem", "Agendapunt parkeren"), hit("1731608", "MediaObject", "Motie parkeren")]);
+    mockOri([hit("meeting:notubiz:gemeente:delft:2000001", "Meeting", "Raadsvergadering parkeren"), hit(DOC, "Document", "Motie parkeren")]);
     const res = await ask({ question: "Wat staat er in de motie over parkeren van de gemeente Delft?" });
     expect(res.summary).toBe("Router: Open Raadsinformatie Delft (2 resultaten, bovenste document verdiept)");
     expect(res.records[0].data.text).toContain("parkeernorm te verlagen");
-    expect(res.access_note).toContain("ori_document_get (index 'ori_delft', id '1731608')");
+    expect(res.access_note).toContain(`ori_document_get (entity_id '${DOC}')`);
   });
 
   it("says so when no hit is a document, and does not read one for a plain search", async () => {
-    mockOri([hit("2000001", "AgendaItem", "Agendapunt parkeren")]);
+    mockOri([hit("meeting:notubiz:gemeente:delft:2000001", "Meeting", "Raadsvergadering parkeren")]);
     const content = await ask({ question: "Wat staat er in de motie over parkeren van de gemeente Delft?" });
     expect(content.access_note).toContain("Geen document onder de treffers");
     clearHttpCache();
-    mockOri([hit("1731608", "MediaObject", "Motie parkeren")]);
+    mockOri([hit(DOC, "Document", "Motie parkeren")]);
     const plain = await ask({ question: "Moties over parkeren van de gemeente Delft" });
     expect(plain.summary).toBe("Router: Open Raadsinformatie Delft (1 resultaten)");
-    expect(sentTo("api.openraadsinformatie.nl").filter((u) => u.pathname.includes("/_doc/"))).toEqual([]);
+    expect(sentTo("openraadsinformatie.nl").filter((u) => u.pathname.startsWith("/api/entities/"))).toEqual([]);
   });
 });

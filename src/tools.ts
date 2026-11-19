@@ -13,7 +13,7 @@ import { DuoSource } from "./sources/duo.js";
 import { ApiRegisterSource } from "./sources/api-register.js";
 import { KnmiSource } from "./sources/knmi.js";
 import { PdokSource } from "./sources/pdok.js";
-import { ORI_ID_RE, ORI_INDEX_RE, ORI_PAGINA_RE, ORI_TEXT_DEFAULT_CHARS, ORI_TEXT_MAX_CHARS, OriSource, oriDocumentFailureHint, oriFailureHint, parsePagina } from "./sources/ori.js";
+import { ORI_API_MAX_LIMIT, ORI_ENTITY_ID_RE, ORI_ORIGIN, ORI_TEXT_DEFAULT_CHARS, ORI_TEXT_MAX_CHARS, OriSource, oriDocumentFailureHint, oriFailureHint } from "./sources/ori.js";
 import { NdwSource } from "./sources/ndw.js";
 import { LuchtmeetnetSource } from "./sources/luchtmeetnet.js";
 import { RechtspraakSource, UITSPRAAK_DEFAULT_CHARS, UITSPRAAK_MAX_CHARS, readEcliInput, searchPageUrl as rechtspraakSearchPageUrl, sectieIsReadable, selectUitspraakText, tuchtrechtUrl, uitspraakDataUrl, uitspraakDetailsUrl, uitspraakInhoudsopgave } from "./sources/rechtspraak.js";
@@ -1549,7 +1549,7 @@ export function registerTools(mcpServer: McpServer): void {
         offset,
         limit: effectiveLimit,
         total: out.total,
-        access_note: rewriteNote({ ...rw, rewritten: ckanQuery }),
+        access_note: mergeAccessNotes(rewriteNote({ ...rw, rewritten: ckanQuery }), out.access_note),
         verbose: singleConnectorVerbose({
           enabled: verbose,
           connector: "duo",
@@ -1742,64 +1742,65 @@ export function registerTools(mcpServer: McpServer): void {
 
   // A real calendar day: "2026-13-45" passes a pattern but makes ORI answer HTTP 400.
   const oriDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD").refine((v) => !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) && new Date(`${v}T00:00:00Z`).toISOString().startsWith(v), "Use an existing date (YYYY-MM-DD)");
-  server.registerTool("ori_search", { inputSchema: { query: z.string().max(SEARCH_QUERY_MAX).describe("Council topic keywords. Examples: 'parkeerbeleid', 'bestemmingsplan', 'raadsvergadering woningbouw'. Do NOT pass full questions. By default all words must occur (see 'match')."), sort: z.enum(["relevance", "date_newest"]).default("relevance").describe("'date_newest' sorts server-side by meeting date (last_discussed_at, the last meeting that discussed the record — not the publication date) and leaves out dates after today unless date_to is set. 'relevance' for general searches."), rows: z.number().int().min(1).max(config.limits.maxRows).default(20), bestuurslaag: z.string().optional().describe("Filter by government layer: 'gemeente', 'provincie' or 'waterschap'. Other values are not applied (reported in access_note)."), gemeente: z.string().optional().describe("Scope to one body, e.g. 'Delft', 'Den Haag', 'Leidschendam-Voorburg', 'Provincie Noord-Holland', 'Hoogheemraadschap van Delfland'. Matched exactly against the live ORI index list (gemeenten, provincies, waterschappen); a name without an ORI index returns no records and says so. Without it a search runs across all indices."), date_from: oriDate.optional().describe("Only records dated on or after this day (YYYY-MM-DD). Filters on the meeting date (last_discussed_at; start_date for reports)."), date_to: oriDate.optional().describe("Only records dated on or before this day (YYYY-MM-DD), same date field as date_from."), match: z.enum(["all", "any"]).default("all").describe("'all' (default): every word must occur. 'any': at least one word (broad, many more hits).") }, description: "Search Open Raadsinformatie (ORI) — council documents, agenda items, meetings and decisions of Dutch municipalities, provinces and water boards. Use policy topic keywords; set 'gemeente' to answer 'what did the council of X discuss', 'bestuurslaag' to restrict to a layer, 'date_from'/'date_to' for a period and 'sort' for recency. Results show a short passage; ori_document_get (data.index, data.id) reads a document's full text or only the pages with a term. The query accepts \"phrases\", uppercase OR/AND/NOT, -term and prefix*; a lowercase or/and/not is searched as a word (e.g. OR = ondernemingsraad). Documents link to their file (data.original_url, also on each attachment, is the source system's own link if ORI's link fails; where ORI's link is known to fail the link already goes to the source system, see link_note); meetings and agenda items link to the meeting's page in the council information system (link_type 'meeting_page'; iBabs, Notubiz, Parlaeus or GemeenteOplossingen, see source_system; an agenda item to its meeting's page, anchored on the item where possible) when that page answered a check during the search, or where a page cannot be checked itself, when the system's own API confirmed the meeting (GemeenteOplossingen, whose API also names the page, and Haarlem's Notubiz site); else, also when the checks ran out of time (about 3 s per search), to their ORI API record, which is JSON and not a web page (link_type 'ori_record', reason in link_note); ori_record_url keeps the ORI record next to a meeting page, and their documents are under 'attachments'. data.date_type says what the date is (vergaderdatum, documentdatum, or an iBabs list date such as a deadline). Totals above 10000 are reported as a lower bound; access_note warns when the ORI index is stale.", annotations: TOOL_ANNOTATIONS }, async ({ query, sort, rows, bestuurslaag, gemeente, date_from, date_to, match }) => {
-    // The rewriter lowercases and drops symbols, so with every word required
-    // "parkeren OR fietsen" became three required words. Search syntax goes through as typed.
+  server.registerTool("ori_search", { inputSchema: { query: z.string().max(SEARCH_QUERY_MAX).describe("Council topic keywords. Examples: 'parkeerbeleid', 'bestemmingsplan', 'raadsvergadering woningbouw'. Do NOT pass full questions. All words must occur; \"quotes\" make a phrase."), sort: z.enum(["relevance", "date_newest"]).default("relevance").describe("'date_newest': newest meeting date first (the meeting that last discussed the record, not the publication date), leaving out dates after today unless date_to is set. 'relevance' for general searches."), rows: z.number().int().min(1).max(config.limits.maxRows).default(20).describe(`Records to return; ORI gives at most ${ORI_API_MAX_LIMIT}.`), bestuurslaag: z.string().optional().describe("'gemeente', 'provincie' or 'waterschap'. With 'gemeente' it picks the kind of a shared name (Utrecht, Groningen, Limburg); without it, it filters the first 100 hits (ORI has no such filter), reported in access_note."), gemeente: z.string().optional().describe("Scope to one body, e.g. 'Delft', 'Den Haag', 'Leidschendam-Voorburg', 'Provincie Noord-Holland', 'Hoogheemraadschap van Delfland'. Matched against ORI's list of organisations; a name ORI has no source for returns no records and says so."), date_from: oriDate.optional().describe("Only records dated on or after this day (YYYY-MM-DD): the meeting date, not the publication date."), date_to: oriDate.optional().describe("Only records dated on or before this day (YYYY-MM-DD), same date as date_from."), match: z.enum(["all", "any"]).default("all").describe("Only 'all' (every word must occur) exists on ORI's platform; 'any' is searched as 'all' and reported in access_note.") }, description: "Search Open Raadsinformatie (ORI, the OpenBesluitvorming platform) — council documents, meetings and motions of Dutch municipalities, provinces and water boards. Use policy topic keywords; set 'gemeente' to answer 'what did the council of X discuss', 'date_from'/'date_to' for a period and 'sort' for recency. Every word must occur; \"quotes\" make a phrase; OR, NOT, -term and prefix* do not exist there and are reported. Results show a short passage; ori_document_get (entity_id = data.id) reads a document's text, a meeting's agenda and motions, or a motion's votes. A document links to its file (url, download_url), a meeting or motion to its page on openraadsinformatie.nl (page_url). The date is the meeting date (publishedAt; future_date marks dates after today). The total is ORI's estimate when total_is_approximate.", annotations: TOOL_ANNOTATIONS }, async ({ query, sort, rows, bestuurslaag, gemeente, date_from, date_to, match }) => {
+    // The rewriter lowercases and drops symbols, which loses a phrase and hides
+    // an operator ORI does not know. Search syntax goes through as typed.
     const rw = rewriteQuery(query, OriSource.hasQuerySyntax(query) ? "passthrough" : "moderate");
     try {
       const out = await ori.search({ query: rw.rewritten, rows, sort, bestuurslaag, gemeente, date_from, date_to, match });
       // The snippet is the record's own field; keep it out of `data` so it is not sent twice.
-      const records = out.items.map(({ snippet, ...x }) => record("ori", String(x.title ?? x.id ?? "ORI item"), String(x.url ?? ""), x, String(snippet ?? x.type ?? ""), String(x.publishedAt ?? "")));
+      const records = out.items.map(({ snippet, ...x }) => record("ori", String(x.title || x.id || "ORI item"), String(x.url ?? ""), x, String(snippet ?? x.type_label ?? x.type ?? ""), String(x.publishedAt ?? "")));
       const scope = out.scope_label ?? gemeente;
-      const totalText = out.total != null ? ` (van ${out.total} treffers)` : out.total_lower_bound != null ? ` (van ${out.total_lower_bound}+ treffers)` : "";
-      const summary = out.no_index ? `Geen ORI-index voor '${scope}' — niet gezocht` : `${records.length} ORI resultaten${scope ? ` — ${scope}` : ""}${totalText}`;
+      const totalText = out.total != null ? ` (van ${out.total_is_approximate ? "ongeveer " : ""}${out.total} treffers)` : "";
+      const summary = out.no_index ? `Geen ORI-bron voor '${scope}' — niet gezocht` : `${records.length} ORI resultaten${scope ? ` — ${scope}` : ""}${totalText}`;
       return toMcpToolPayload(successResponse({ summary, records, provenance: prov("ori_search", out.endpoint, out.params, records.length, out.total ?? undefined), access_note: mergeAccessNotes(rewriteNote(rw), out.access_note) }));
     } catch (e) {
-      const mapped = mapSourceError(e, "ORI", "https://www.openraadsinformatie.nl");
-      return toMcpToolPayload({ ...mapped, suggestion: oriFailureHint(e) ?? mapped.suggestion });
+      const mapped = mapSourceError(e, "ORI", ORI_ORIGIN);
+      // A refused query keeps its own suggestion; the hint is about failures of ORI.
+      return toMcpToolPayload(mapped.error === "invalid_input" ? mapped : { ...mapped, suggestion: oriFailureHint(e) ?? mapped.suggestion });
     }
   });
 
   server.registerTool("ori_document_get", {
-    description: "Read the text of one Open Raadsinformatie (ORI) document. index and id come from an ori_search record (data.index, data.id), or an attachments[].id with the same index. Returns ORI's extracted text page by page ('--- pagina N ---'), as Markdown where ORI has it, with the metadata (title, organisation, meeting date, file link, original_url). zoekterm returns only the pages holding a term (zoekterm_pages lists them; case and accents ignored); pagina ('3' or '3-5') reads a page range; max_chars caps the text (default 12000, max 50000) and next_pagina says where to continue. Agenda items and meetings have no text of their own (their documents are in attachment_ids). A document ORI extracted no text from (scans, audio) says so and links the file. The text is ORI's automatic extraction; the file at url is the source.",
+    description: "Read one Open Raadsinformatie (ORI) record by the entity_id from ori_search (data.id), a meeting's agenda[].documents[].id or a motion's text_entity_id. A document returns ORI's extracted text as Markdown (one text, no page numbers) with its metadata (title, organisation, meeting date, file link); zoekterm returns only the passages holding a term (case and accents ignored), max_chars caps the text (default 12000, max 50000) and next_offset says where to continue (pass it as offset). A meeting returns its agenda with the documents per item and its motions with their outcome; a motion its outcome and the votes per party. A document ORI extracted no text from (scans) says so and links the file. The text is ORI's automatic extraction; the file at url is the source.",
     inputSchema: {
-      index: z.string().regex(ORI_INDEX_RE, "Use the ORI index name from ori_search's data.index, e.g. 'ori_delft', 'osi_noord-holland', 'owi_limburg'.").describe("ORI index name from ori_search's data.index, e.g. 'ori_delft', 'ori_leidschendam-voorburg', 'osi_noord-holland'. Not a municipality name."),
-      id: z.string().regex(ORI_ID_RE, "Use the record id from ori_search's data.id, e.g. '1731608'.").describe("Record id from ori_search's data.id (or attachments[].id), e.g. '1731608'."),
-      zoekterm: z.string().max(200).optional().describe("Only the pages that contain this term (as written; else pages with all its words), e.g. 'parkeernorm'."),
-      pagina: z.union([z.number().int().min(1).max(99_999), z.string().regex(ORI_PAGINA_RE, "Use a page number or range, e.g. '3' or '3-5'.").refine((v) => parsePagina(v) !== undefined, "A range runs from a lower to a higher page, e.g. '3-5'.")]).optional().describe("Page or page range, e.g. 3 or '3-5'. Combines with zoekterm."),
+      entity_id: z.string().max(300).regex(ORI_ENTITY_ID_RE, "Use the id from ori_search's data.id, e.g. 'document:notubiz:gemeente:delft:17299426'.").describe("Entity id from ori_search's data.id, e.g. 'document:notubiz:gemeente:delft:17299426' or 'meeting:ibabs:gemeente:utrecht:…'."),
+      zoekterm: z.string().max(200).optional().describe("Only the passages that contain this term (as written; else the paragraphs with all its words), e.g. 'parkeernorm'."),
+      offset: z.number().int().min(0).max(100_000_000).optional().describe("Character position to start at: next_offset of an earlier call (with the same zoekterm)."),
+      pagina: z.union([z.number().int().min(1).max(99_999), z.string().max(20)]).optional().describe("No longer supported: ORI's text has no page boundaries (reported in access_note). Use zoekterm or offset."),
       max_chars: z.number().int().min(1).max(ORI_TEXT_MAX_CHARS).default(ORI_TEXT_DEFAULT_CHARS).describe(`Maximum characters of text (default ${ORI_TEXT_DEFAULT_CHARS}, max ${ORI_TEXT_MAX_CHARS}).`),
     },
     annotations: TOOL_ANNOTATIONS,
-  }, async ({ index, id, zoekterm, pagina, max_chars }) => {
+  }, async ({ entity_id, zoekterm, offset, pagina, max_chars }) => {
     try {
-      const out = await ori.getDocument({ index, id, zoekterm, pagina, max_chars });
+      const out = await ori.getDocument({ entity_id, zoekterm, offset, pagina, max_chars });
       const r = out.item;
       if (!r) {
         return toMcpToolPayload(successResponse({
-          summary: out.not_found === "index" ? `ORI-index '${index}' bestaat niet` : `ORI-record ${index}/${id} niet gevonden`,
+          summary: out.not_found === "removed" ? `ORI-record ${entity_id} is verwijderd` : `ORI-record ${entity_id} niet gevonden`,
           records: [],
           provenance: prov("ori_document_get", out.endpoint, out.params, 0, 0),
           access_note: out.access_note,
         }));
       }
-      const label = String(r.type_label ?? r.type);
-      const pages = r.text_available
-        ? r.pages_returned
-          ? `pagina ${String(r.pages_returned)} van ${String(r.page_count)}, ${String(r.text_chars)} tekens${r.text_truncated ? " (afgekapt)" : ""}`
-          : `geen pagina's geselecteerd (${String(r.page_count)} pagina's)`
-        : "geen tekst";
-      const snippet = [label, String(r.organization ?? ""), pages].filter(Boolean).join(" — ");
-      const records = [record("ori", String(r.title ?? id), String(r.url ?? out.endpoint), r, snippet, String(r.publishedAt ?? ""))];
+      const label = String(r.type_label || r.type || "record");
+      const content = r.text_available
+        ? `${String(r.text_chars)} van ${String(r.text_total_chars)} tekens${r.text_truncated ? " (afgekapt)" : ""}`
+        : Array.isArray(r.agenda)
+          ? `${r.agenda.length} agendapunten`
+          : "geen tekst";
+      const snippet = [label, String(r.organization ?? ""), content].filter(Boolean).join(" — ");
+      const records = [record("ori", String(r.title || entity_id), String(r.url ?? out.endpoint), r, snippet, String(r.publishedAt ?? ""))];
       return toMcpToolPayload(successResponse({
-        summary: `ORI ${label.toLowerCase()} '${String(r.title ?? id)}'${r.organization ? ` (${String(r.organization)})` : ""} — ${pages}`,
+        summary: `ORI ${label.toLowerCase()} '${String(r.title || entity_id)}'${r.organization ? ` (${String(r.organization)})` : ""} — ${content}`,
         records,
         provenance: prov("ori_document_get", out.endpoint, out.params, 1, 1),
         access_note: out.access_note,
       }));
     } catch (e) {
-      logger.warn({ err: e, tool: "ori_document_get", index, id }, "Primary source failed");
-      const mapped = mapSourceError(e, "ORI", "https://www.openraadsinformatie.nl");
-      // A refused index or id keeps its own suggestion; the hint is about failures of ORI.
+      logger.warn({ err: e, tool: "ori_document_get", entity_id }, "Primary source failed");
+      const mapped = mapSourceError(e, "ORI", ORI_ORIGIN);
+      // A refused id keeps its own suggestion; the hint is about failures of ORI.
       return toMcpToolPayload(mapped.error === "invalid_input" ? mapped : { ...mapped, suggestion: oriDocumentFailureHint(e) });
     }
   });
@@ -3777,17 +3778,40 @@ server.registerTool(
     "dnb_statistics_search",
     {
       description:
-        "Fetch datapoints from the DNB Statistics API (De Nederlandsche Bank, gateway api.dnb.nl): interest rates, exchange rates, mortgages, pension fund and insurer balance sheets, balance of payments. Returns period, value and unit per observation. Requires DNB_API_KEY (free 'Public' product). Pass 'dataset' as the path 'statisticsdata/<version>/<dataset-slug>', or as a full https://api.dnb.nl/... URL; any other host, http, a port or user info is refused (error 'invalid_input') without a request.",
+        "De Nederlandsche Bank statistics (DNB Statistics API, api.dnb.nl): interest rates, exchange rates, mortgages, savings, pension funds, insurers, banks, payments, balance of payments, securities. Two modes. (1) Without 'dataset': search DNB's catalogue of datasets (no key needed); 'query' takes Dutch or English topic words ('hypotheek', 'pension', 'exchange rate') and each record gives a slug, title, unit and dimensions. (2) With 'dataset': fetch its datapoints, newest first, with period, value, unit and dimensions (e.g. currency, sector); requires DNB_API_KEY (free 'Public' product). Pass 'dataset' as a catalogue slug, as the path 'statisticsdata/<version>/<slug>', or as a full https://api.dnb.nl/... URL; any other host, http, a port or user info is refused (error 'invalid_input') without a request, and so is an unknown slug (with the closest slugs). access_note gives the release date and warns when DNB deprecated a dataset.",
       inputSchema: {
-        dataset: z.string().describe("DNB dataset path 'statisticsdata/<version>/<dataset-slug>', or a full URL on the DNB gateway (https://api.dnb.nl/...; other hosts are refused). Example: 'statisticsdata/v2026061000/exchange-rates-of-the-euro-and-gold-price-day'. Find dataset slugs in the DNB Statistics API docs (api.portal.dnb.nl -> APIs -> DNB Statistics API)."),
-        query: z.string().optional().describe("Optional free-text filter, applied client-side to period/label/unit/value."),
-        startPeriod: z.string().optional().describe("Optional start period (SDMX-style), e.g. '2020' or '2020-01'."),
-        endPeriod: z.string().optional().describe("Optional end period, e.g. '2024-12'."),
+        dataset: z.string().max(500).optional().describe("Dataset slug from the catalogue (e.g. 'exchange-rates-of-the-euro-and-gold-price-day'), the path 'statisticsdata/<version>/<slug>', or a full URL on the DNB gateway (https://api.dnb.nl/...; other hosts are refused). Leave empty to search the catalogue with 'query'."),
+        query: z.string().max(SEARCH_QUERY_MAX).optional().describe("Without dataset: topic words to find datasets, e.g. 'hypotheek', 'pension', 'wisselkoers'. With dataset: a client-side text filter on period, dimensions, unit and value, e.g. 'US dollar'."),
+        startPeriod: z.string().max(20).optional().describe("Optional start period, inclusive: '2020', '2020-01', '2020-01-31' or '2020Q1'."),
+        endPeriod: z.string().max(20).optional().describe("Optional end period, inclusive, e.g. '2024-12' or '2024Q4'."),
         rows: z.number().int().min(1).max(config.limits.maxRows).default(20),
       },
       annotations: TOOL_ANNOTATIONS,
     },
     async ({ dataset, query, startPeriod, endPeriod, rows }) => {
+      if (!dataset?.trim()) {
+        const { searchDnbCatalog, dnbDatasetPath } = await import("./sources/dnb-statistics.js");
+        const { DNB_CATALOG, DNB_CATALOG_VERSION } = await import("./sources/dnb-catalog.js");
+        const hits = searchDnbCatalog(query);
+        const records = hits.slice(0, rows).map((e) =>
+          record(
+            "dnb",
+            e.title,
+            `https://api.dnb.nl/${dnbDatasetPath(e.slug)}`,
+            { slug: e.slug, dataset: dnbDatasetPath(e.slug), category: e.category, description: e.description, unit: e.unit, dimensions: e.dimensions, deprecated: e.deprecated ?? false },
+            `${e.deprecated ? "[deprecated] " : ""}${e.description}`,
+          ),
+        );
+        const what = query?.trim() ? ` voor '${query.trim().slice(0, 100)}'` : "";
+        return toMcpToolPayload(
+          successResponse({
+            summary: `${records.length}${hits.length > records.length ? ` van ${hits.length}` : ""} DNB-datasets${what} (catalogus ${DNB_CATALOG_VERSION})`,
+            records,
+            provenance: prov("dnb_statistics_search", `https://api.dnb.nl/statisticsdata/${DNB_CATALOG_VERSION}`, { mode: "catalog", ...(query ? { q: query } : {}), rows: String(rows) }, records.length, hits.length),
+            access_note: `Catalogus van de DNB Statistics API (${DNB_CATALOG.length} datasets, versie ${DNB_CATALOG_VERSION}, uit DNB's OpenAPI-definitie). Haal data op met dnb_statistics_search en 'dataset' = data.slug (vereist DNB_API_KEY).${hits.length ? "" : " Geen dataset gevonden: probeer Engelse termen (DNB-titels zijn Engels), bijv. 'interest rate', 'mortgage', 'pension fund', 'balance of payments', of laat 'query' leeg voor de hele lijst."}`,
+          }),
+        );
+      }
       const apiKey = process.env[ENV_KEYS.DNB_API_KEY];
       if (!apiKey) {
         return toMcpToolPayload(
@@ -3795,7 +3819,7 @@ server.registerTool(
             error: "not_configured",
             message: "DNB_API_KEY ontbreekt",
             suggestion:
-              "Maak een gratis My DNB-account aan, abonneer op het product 'Public' via https://api.portal.dnb.nl en zet de subscription key als DNB_API_KEY. Zie de Starters Guide: https://api.portal.dnb.nl/startersguide.",
+              "Maak een gratis My DNB-account aan, abonneer op het product 'Public' via https://api.portal.dnb.nl en zet de subscription key als DNB_API_KEY. Zie de Starters Guide: https://api.portal.dnb.nl/startersguide. De catalogus (zonder 'dataset') werkt ook zonder sleutel.",
           }),
         );
       }
@@ -3808,14 +3832,26 @@ server.registerTool(
             "dnb",
             x.title,
             x.url,
-            { id: x.id, dataset: x.dataset, period: x.period, value: x.value, unit: x.unit, label: x.label, frequency: x.frequency },
+            {
+              id: x.id,
+              dataset: x.dataset,
+              period: x.period,
+              value: x.value,
+              unit: x.unit,
+              label: x.label,
+              frequency: x.frequency,
+              dimensions: x.dimensions,
+              last_release_date: out.lastReleaseDate,
+              ...(out.isDeprecated ? { deprecated: true, expected_removal_date: out.expectedRemovalDate } : {}),
+            },
             x.unit ? `${x.value ?? ""} ${x.unit}`.trim() : String(x.value ?? ""),
             x.period,
           ),
         );
+        const name = out.catalog?.slug ?? dataset.trim().slice(0, 200);
         return toMcpToolPayload(
           successResponse({
-            summary: `${records.length} DNB datapunten (${dataset})`,
+            summary: `${records.length} DNB datapunten (${name})${out.isDeprecated ? ", dataset deprecated" : ""}`,
             records,
             provenance: prov("dnb_statistics_search", out.endpoint, out.params, records.length, out.total),
             access_note: out.access_note,
