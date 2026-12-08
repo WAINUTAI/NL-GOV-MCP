@@ -1,10 +1,24 @@
 name: CI
 
+# A change to text only (README, docs, NOTICE, LICENSE, glama.json) needs no
+# build or tests; any change to code, config or this workflow still runs them all.
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "NOTICE"
+      - "LICENSE"
+      - "glama.json"
   pull_request:
     branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "NOTICE"
+      - "LICENSE"
+      - "glama.json"
 
 # The job only reads the repository; keep the token read-only.
 permissions:
