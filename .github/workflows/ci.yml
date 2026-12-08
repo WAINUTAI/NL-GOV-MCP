@@ -45,6 +45,42 @@ jobs:
       - name: Unit tests (offline, mocked)
         run: npm test
 
+  cli:
+    # The nlgov CLI runs on the machines of its users: check it on Windows and
+    # macOS too (Linux is covered above), including the installed `nlgov` command.
+    name: CLI on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node 22.x
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.x"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: CLI tests (offline)
+        run: npx vitest run tests/cli
+
+      - name: Installed nlgov command (offline)
+        shell: bash
+        run: |
+          npm install --global .
+          nlgov --version
+          test "$(nlgov tools --quiet | wc -l)" -gt 50
+          nlgov call nl_gov_ask --question "inwoners Utrecht" --dry-run --quiet | grep -q planned_requests
+
 # NOTE: the live acceptance suite (`npm run test:acceptance`) hits real Dutch
 # government APIs and is intentionally NOT run in CI: US-based runners can be
 # geo-blocked and several upstreams are intermittently unavailable, which would

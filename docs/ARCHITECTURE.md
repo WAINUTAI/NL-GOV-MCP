@@ -85,6 +85,20 @@ A single tool call flows through these steps:
 | `src/types.ts` | Shared TypeScript interfaces: `MCPRecord`, `Provenance`, `MCPToolResponse`, `MCPErrorResponse`, `AppConfig`. |
 | `src/config.ts` | Loads `config/default.json`, merges env var overrides. |
 
+### Command line client (`src/cli/`)
+
+`nlgov` is a separate client in the same package, not part of the server: the server never imports `src/cli/`, and nothing in it changes how the server behaves. It is an MCP `Client` over either an `InMemoryTransport` to `createServer()` (local, the default) or a `StreamableHTTPClientTransport` to a running server (`--url`, a profile, `NLGOV_MCP_URL` or `NLGOV_PROFILE`). The README section "Command line client (nlgov)" describes its use.
+
+| File | Role |
+|------|------|
+| `src/cli/index.ts` | Entry point of the `nlgov` bin: runs `run()`, waits for stdout and stderr to drain, exits with its code. |
+| `src/cli/run.ts` | The commands (`ask`, `tools`, `help`, `call`, `status`, `login`, `logout`, `profile`), `.env` loading (`./.env` never sets `NLGOV_*`) and the welcome screen for `nlgov` alone in a terminal. |
+| `src/cli/target.ts` | Picks the server (first match wins, local unless configured otherwise), the transport-security rule (credentials only over https or loopback http) and the `source:` provenance line. |
+| `src/cli/connect.ts` | Connects locally or remotely, sends a key as `x-api-key`, refuses redirects while sending a credential, and turns failures into exit code 3 with the next step. |
+| `src/cli/oauth.ts` | `OAuthClientProvider` for the SDK and `nlgov login`: dynamic client registration, PKCE, a one-shot callback server on 127.0.0.1, token refresh and rotation. |
+| `src/cli/store.ts` | Profiles and sign-ins in the per-user config dir (`NLGOV_CONFIG_DIR`), written atomically with mode 0600. |
+| `src/cli/schema-args.ts`, `args.ts`, `help.ts`, `output.ts`, `banner.ts`, `errors.ts` | Flags to tool arguments by the tool's JSON Schema, global options, help texts, output, the welcome screen and exit codes. |
+
 ### Sources (54 connectors)
 
 Each source is a class with one or more async methods. All methods return a normalized shape:

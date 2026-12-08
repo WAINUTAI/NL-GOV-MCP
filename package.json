@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "description": "Unified MCP server for Dutch government open data sources",
   "main": "dist/src/index.js",
+  "bin": {
+    "nlgov": "dist/src/cli/index.js"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "prepare": "tsc -p tsconfig.build.json",
@@ -18,7 +21,8 @@
     "test:questions": "tsx scripts/run-question-suite.ts --profile full",
     "test:live": "tsx scripts/run-question-suite.ts --profile live",
     "check": "tsc -p tsconfig.json --noEmit",
-    "test:new-sources": "tsx scripts/live-check-new.ts"
+    "test:new-sources": "tsx scripts/live-check-new.ts",
+    "cli": "tsx src/cli/index.ts"
   },
   "repository": {
     "type": "git",

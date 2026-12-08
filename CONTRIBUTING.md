@@ -159,6 +159,8 @@ Keep the `description` within 2,048 characters: Claude Code cuts tool descriptio
 
 Create `tests/my-source.test.ts` with mocked HTTP responses. See existing tests for patterns (e.g. `tests/response.test.ts`, `tests/output-format.test.ts`).
 
+A new tool needs no change in the command line client: `nlgov` (`src/cli/`) reads the tool list and each tool's input schema from the server, so `nlgov tools`, `nlgov help <tool>` and `nlgov call <tool>` pick it up as it is.
+
 ## Code style
 
 - TypeScript strict mode
