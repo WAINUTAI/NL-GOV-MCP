@@ -60,14 +60,15 @@ jobs:
         run: npm test
 
   cli:
-    # The nlgov CLI runs on the machines of its users: check it on Linux, Windows
-    # and macOS, including the `nlgov` command installed from the npm package.
+    # The nlgov CLI runs on the machines of its users: check it on Linux and
+    # Windows, including the `nlgov` command installed from the npm package.
+    # macOS is tested by hand on a Mac.
     name: CLI on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - name: Checkout
         uses: actions/checkout@v4

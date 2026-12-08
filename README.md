@@ -345,7 +345,7 @@ Node ≥ 22 prints an "experimental" warning for this flag; it works. Symptom to
 
 Under the hood it is a thin MCP client and holds no tool logic of its own. By default it starts the server inside its own process (no server to run, no port) with your own keys from the environment or `./.env`; with `--url` or a profile it talks to a running NL-GOV-MCP over Streamable HTTP, such as a hosted endpoint.
 
-It runs on **macOS, Windows and Linux** with Node.js 22 or later; CI tests it on all three.
+It runs on **macOS, Windows and Linux** with Node.js 22 or later; CI tests it on Linux and Windows, macOS is tested by hand.
 
 ```bash
 npm i -g nl-gov-mcp             # installs the nlgov command; run it again to update
