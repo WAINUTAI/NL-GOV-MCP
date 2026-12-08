@@ -4,7 +4,7 @@ Dutch public-sector data is scattered across many sources that do not natively w
 
 `NL-GOV-MCP` connects what the Dutch government has not connected itself: **one interface, many sources, one question, one answer — with provenance**.
 
-It is an open-source [Model Context Protocol](https://modelcontextprotocol.io/) server that lets AI assistants search, combine, and return data from Dutch public-sector sources. Built by [WAINUT](https://wainut.ai), a one-stop AI shop in the Netherlands (AI Recruitment, AI Consulting & Implementation, AI & Data Training).
+It is an open-source [Model Context Protocol](https://modelcontextprotocol.io/) server that lets AI assistants search, combine, and return data from Dutch public-sector sources. Built by [WAINUT](https://www.wainut.ai), a Dutch AI company from Capelle aan den IJssel for AI training, AI consulting and AI talent, and maker of the Dutch language model Walnoot 8B.
 
 ## What can you do with this?
 
@@ -515,6 +515,10 @@ This project is licensed under the [Apache License 2.0](LICENSE). See [NOTICE](N
 
 ---
 
-**About WAINUT** — WAINUT is your one-stop AI shop in the Netherlands. We help organizations adopt AI and build an AI-enabled workforce — from recruiting the right talent, to implementing the right tools, to training teams that actually use them.
+<a href="https://glama.ai/mcp/servers/WAINUTAI/NL-GOV-MCP">
+  <img width="380" height="200" src="https://glama.ai/mcp/servers/WAINUTAI/NL-GOV-MCP/badge" alt="NL-GOV-MCP MCP server on Glama" />
+</a>
 
-Exploring AI for your organization? → [wainut.ai](https://wainut.ai) — Unleash Your Potential.
+**About WAINUT.** WAINUT B.V. is a Dutch AI company from Capelle aan den IJssel, near Rotterdam. We help organizations in the Netherlands adopt AI and use it every day, with AI training, AI consulting and AI talent from one team. We also build open tools: NL-GOV-MCP and the Dutch language model [Walnoot 8B](https://www.wainut.ai/walnoot).
+
+More about NL-GOV-MCP: [www.wainut.ai/nl-gov-mcp](https://www.wainut.ai/nl-gov-mcp)
