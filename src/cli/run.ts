@@ -5,7 +5,7 @@ import dotenv from "dotenv";
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import { CALL_RESERVED_FLAGS, GLOBAL_FLAG_NAMES, parseCommandArgs, parseCommandLine, type GlobalOptions } from "./args.js";
-import { colorMode, welcomeScreen } from "./banner.js";
+import { canAnimate, colorMode, playFrames, welcomeFrames, welcomeScreen } from "./banner.js";
 import { connect, describeFailure, guardedFetch, listAllTools, type Connection } from "./connect.js";
 import { CliError, EXIT, type ExitCode, redact, usageError } from "./errors.js";
 import { COMMAND_HELP, GLOBAL_HELP, renderToolHelp, renderToolList } from "./help.js";
@@ -565,12 +565,16 @@ export async function run(argv: string[], io: CliIo = defaultIo()): Promise<Exit
       }
       // People at a terminal get the welcome screen; scripts, pipes and --help the plain help.
       if (io.stdout.isTTY && !globals.help && !globals.json) {
-        io.stdout.write(welcomeScreen({
+        const options = {
           version: ctx.version,
           target: describeTargetBriefly(ctx),
           mode: colorMode(env, true),
           columns: io.stdout.columns,
-        }));
+        };
+        const stdinIsTTY = (io.stdin as { isTTY?: boolean } | undefined)?.isTTY === true;
+        const frames = canAnimate(env, options.mode, stdinIsTTY) ? welcomeFrames(options) : null;
+        if (frames) await playFrames(frames, io.stdout);
+        else io.stdout.write(welcomeScreen(options));
         return EXIT.ok;
       }
       io.stdout.write(GLOBAL_HELP);

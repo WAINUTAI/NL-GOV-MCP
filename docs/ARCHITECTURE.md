@@ -97,7 +97,7 @@ A single tool call flows through these steps:
 | `src/cli/connect.ts` | Connects locally or remotely, sends a key as `x-api-key`, refuses redirects while sending a credential, and turns failures into exit code 3 with the next step. |
 | `src/cli/oauth.ts` | `OAuthClientProvider` for the SDK and `nlgov login`: dynamic client registration, PKCE, a one-shot callback server on 127.0.0.1, token refresh and rotation. |
 | `src/cli/store.ts` | Profiles and sign-ins in the per-user config dir (`NLGOV_CONFIG_DIR`), written atomically with mode 0600. |
-| `src/cli/schema-args.ts`, `args.ts`, `help.ts`, `output.ts`, `banner.ts`, `errors.ts` | Flags to tool arguments by the tool's JSON Schema, global options, help texts, output, the welcome screen and exit codes. |
+| `src/cli/schema-args.ts`, `args.ts`, `help.ts`, `output.ts`, `banner.ts`, `errors.ts` | Flags to tool arguments by the tool's JSON Schema, global options, help texts, output, the welcome screen (`banner.ts`: the building rasterized from the logo onto its tile, and the animation, played only at an interactive terminal) and exit codes. |
 
 ### Sources (54 connectors)
 

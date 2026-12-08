@@ -353,7 +353,7 @@ npx -p github:WAINUTAI/NL-GOV-MCP nlgov tools # or without installing
 npm run cli -- tools                          # from a clone
 ```
 
-`nlgov` on its own, in a terminal, opens with a welcome screen (the NL-GOV-MCP building, "by WAINUT.ai", the version and where the tools run); piped, or with `--help`, it prints the plain help. Colours follow `NO_COLOR` and `FORCE_COLOR`.
+`nlgov` on its own, in a terminal, opens with a welcome screen: the NL-GOV-MCP building on its app-icon tile, "by WAINUT.ai", the version and where the tools run. In an interactive terminal it plays once, in under a second (the building rises from its base, the blue dot lights, the lines appear); not in CI, not under a coding agent (Claude Code, Codex and the like) and not with `NLGOV_NO_ANIMATION=1`. Piped, or with `--help`, it prints the plain help. Colours follow `NO_COLOR` and `FORCE_COLOR`; without colour the building is drawn in text, and a terminal narrower than 79 columns gets the text without it.
 
 | Command | What it does |
 |---------|--------------|
@@ -395,6 +395,7 @@ A key goes in the `x-api-key` header. A key or sign-in token is only sent over h
 | `NLGOV_MCP_URL` | Remote server when no `--url` or `--profile` is given |
 | `NLGOV_MCP_KEY` | Key for `--url` and `NLGOV_MCP_URL`, and for `key` profiles without `--key-env` |
 | `NLGOV_PROFILE` | Profile when nothing else names a target; also the default for `login` and `logout` |
+| `NLGOV_NO_ANIMATION` | `1` shows the welcome screen without its animation |
 | `NLGOV_CONFIG_DIR` | Where `config.json` (profiles) and `auth/<profile>.json` (sign-ins) are kept. Default `%APPDATA%\nl-gov-mcp` on Windows, else `$XDG_CONFIG_HOME/nl-gov-mcp` or `~/.config/nl-gov-mcp`; files are written atomically with mode 0600 |
 
 **Output**: stdout carries only the result (the tool's own text, or with `--json` its structured content), so it can be piped. Commands that talk to a server print one provenance line on stderr, e.g. `source: local (nl-gov-mcp 0.1.0)` or `source: https://mcp.example.org/api/mcp (nl-gov-mcp 0.1.0, profile team, oauth)`; `--quiet` hides it.
