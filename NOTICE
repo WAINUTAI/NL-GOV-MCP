@@ -1,17 +1,15 @@
 NL-GOV-MCP
 Copyright © 2026 WAINUT B.V.
 
-This product was created and is maintained by WAINUT (https://wainut.ai).
+This product was created and is maintained by WAINUT B.V. (https://www.wainut.ai).
 
-WAINUT is your one-stop AI shop in the Netherlands. We help organizations
-adopt AI and build an AI-enabled workforce — from recruiting the right talent,
-to implementing the right tools, to training teams that actually use them.
+WAINUT B.V. is a Dutch AI company from Capelle aan den IJssel, near Rotterdam.
+We help organizations in the Netherlands adopt AI and use it every day, with
+AI training, AI consulting and AI talent from one team.
 
-NL-GOV-MCP is free and open source. For custom implementations, tailor-made
-integrations with Dutch government data sources, managed deployments, or
-AI consulting and training: visit https://wainut.ai or contact info@wainut.ai
-
-Exploring AI for your organization? → wainut.ai — Unleash Your Potential.
+NL-GOV-MCP is free and open source. For custom implementations, integrations
+with Dutch government data sources, managed deployments, or AI consulting and
+training, visit https://www.wainut.ai or contact info@wainut.ai.
 
 Third-party data: the debate transcripts in the gehoord_* tools come from
 Gehoord.de by Jeroen Wollaars (https://gehoord.de), used with the maker's

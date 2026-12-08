@@ -19,7 +19,7 @@ const BANNER = `
  | |\\  | |___ | |_| || |_| |   \\ \\_/ /   | |  | || |___|  __/
  |_| \\_|_____|\\____| |_____|    \\___/    |_|  |_| \\____|_|
 
- Built by WAINUT (https://wainut.ai) — Unleash Your Potential.
+ Built by WAINUT (https://www.wainut.ai)
 `;
 
 function printBanner(): void {
