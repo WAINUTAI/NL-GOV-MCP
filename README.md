@@ -348,10 +348,12 @@ Under the hood it is a thin MCP client and holds no tool logic of its own. By de
 It runs on **macOS, Windows and Linux** with Node.js 22 or later; CI tests it on all three.
 
 ```bash
-npm i -g github:WAINUTAI/NL-GOV-MCP          # installs the nlgov command
-npx -p github:WAINUTAI/NL-GOV-MCP nlgov tools # or without installing
-npm run cli -- tools                          # from a clone
+npm i -g nl-gov-mcp             # installs the nlgov command; run it again to update
+npx -p nl-gov-mcp nlgov tools   # or without installing
+npm run cli -- tools            # from a clone
 ```
+
+On Windows, an `EPERM` error from `npm i -g` means npm's global folder is under `C:\Program Files`, which needs administrator rights. Either run that one command in a terminal opened as administrator, or point npm at a folder of your own once with `npm config set prefix "%APPDATA%\npm"` (that folder is on the PATH by default).
 
 `nlgov` on its own, in a terminal, opens with a welcome screen: the NL-GOV-MCP building on its app-icon tile, "by WAINUT.ai", the version and where the tools run. In an interactive terminal it plays once, in under a second (the building rises from its base, the blue dot lights, the lines appear); not in CI, not under a coding agent (Claude Code, Codex and the like) and not with `NLGOV_NO_ANIMATION=1`. Piped, or with `--help`, it prints the plain help. Colours follow `NO_COLOR` and `FORCE_COLOR`; without colour the building is drawn in text, and a terminal narrower than 79 columns gets the text without it.
 

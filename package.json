@@ -1,11 +1,18 @@
 {
   "name": "nl-gov-mcp",
   "version": "0.1.0",
-  "description": "Unified MCP server for Dutch government open data sources",
+  "description": "MCP server for Dutch government open data, with nlgov, a command line client for the same tools",
   "main": "dist/src/index.js",
   "bin": {
     "nlgov": "dist/src/cli/index.js"
   },
+  "files": [
+    "dist/src/",
+    "config/",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "prepare": "tsc -p tsconfig.build.json",
@@ -28,8 +35,16 @@
     "type": "git",
     "url": "git+https://github.com/WAINUTAI/NL-GOV-MCP.git"
   },
-  "keywords": [],
-  "author": "",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "open-data",
+    "netherlands",
+    "dutch-government",
+    "overheid",
+    "cli"
+  ],
+  "author": "WAINUT (https://www.wainut.ai)",
   "license": "Apache-2.0",
   "engines": {
     "node": ">=22.0.0"

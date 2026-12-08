@@ -46,14 +46,14 @@ jobs:
         run: npm test
 
   cli:
-    # The nlgov CLI runs on the machines of its users: check it on Windows and
-    # macOS too (Linux is covered above), including the installed `nlgov` command.
+    # The nlgov CLI runs on the machines of its users: check it on Linux, Windows
+    # and macOS, including the `nlgov` command installed from the npm package.
     name: CLI on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -73,10 +73,14 @@ jobs:
       - name: CLI tests (offline)
         run: npx vitest run tests/cli
 
-      - name: Installed nlgov command (offline)
+      - name: Installed nlgov command from the npm package (offline)
+        # Installs the tarball `npm publish` would upload, so this checks what users
+        # get from `npm i -g nl-gov-mcp`: the files list, the bin and the build.
         shell: bash
         run: |
-          npm install --global .
+          mkdir -p ../pkg
+          npm pack --pack-destination ../pkg
+          npm install --global ../pkg/nl-gov-mcp-*.tgz
           nlgov --version
           test "$(nlgov tools --quiet | wc -l)" -gt 50
           nlgov call nl_gov_ask --question "inwoners Utrecht" --dry-run --quiet | grep -q planned_requests
